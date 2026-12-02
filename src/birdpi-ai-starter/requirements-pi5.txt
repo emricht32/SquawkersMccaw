@@ -1,0 +1,3 @@
+# Pi 5 venv packages (on top of apt's gpiozero/lgpio/numpy). birdpi-update reinstalls when this changes.
+piper-tts[alignment]
+vosk

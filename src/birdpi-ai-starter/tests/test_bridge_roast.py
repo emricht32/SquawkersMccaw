@@ -108,6 +108,20 @@ class BridgeRoastTest(unittest.TestCase):
             with self.assertRaises(RoutingError):
                 self.run_roast(Gate(), Performer(), count=n)
 
+    def test_say_speaks_as_polly_without_recording(self):
+        gate, perf = Gate(), Performer()
+        result = birdpi_bridge.say('Update installed.', self.db, 'http://x', gate, perf, 30.0)
+        self.assertEqual((result['played'], result['text']), (True, 'Update installed.'))
+        self.render.assert_called_once()
+        self.assertEqual(self.render.call_args.args[1:3], ('polly', 'Update installed.'))
+        self.assertEqual((perf.calls, gate.waits, gate.released), (1, [30.0], True))
+        self.assertEqual(self.plays(), 0)
+
+    def test_say_waits_out_songs(self):
+        perf = Performer()
+        result = birdpi_bridge.say('Update installed.', self.db, 'http://x', Gate(allow=False), perf)
+        self.assertEqual((result['played'], result['reason'], perf.calls), (False, 'song_playing', 0))
+
 
 class ConfigTest(unittest.TestCase):
     def test_shipped_config_and_pins_load(self):

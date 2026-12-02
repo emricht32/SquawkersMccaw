@@ -95,7 +95,7 @@ if [[ ! -x .venv/bin/python ]]; then
 fi
 # gpiozero/lgpio come from apt; the venv must be able to see them for Polly's beak.
 sed -i 's/^include-system-site-packages = false/include-system-site-packages = true/' .venv/pyvenv.cfg
-.venv/bin/python -m pip install --quiet 'piper-tts[alignment]' vosk
+.venv/bin/python -m pip install --quiet -r requirements-pi5.txt
 if [[ ! -f voices/en_GB-semaine-medium.onnx ]]; then
     ./install_polly_voice.sh
 fi

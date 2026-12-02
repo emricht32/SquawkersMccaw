@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
+## 0.14.0 - 2026-12-02
+### Added
+- **Push-to-deploy updater for the Pi 5 / Polly** (`src/birdpi-ai-starter/birdpi_update.py`, stdlib only, installed as `/usr/local/sbin/birdpi-update`). Deploy = `git push origin HEAD:deploy/polly`, then reboot Polly; no SSH needed.
+  - `check`: fetches the deploy branch over anonymous HTTPS and compares it with the Pi's checkout; never changes files. Local edits to tracked files block updates; untracked files (voices, models) do not.
+  - `boot` (before the app starts): checks out the deploy commit on a detached HEAD, then runs only the post-update steps whose files changed: `python-deps` (`requirements-pi5.txt`), `comedy-library` import, `music` rsync to `/srv/birdpi/music` + LMS rescan. Changes to setup scripts, systemd units, or the updater itself are reported as "needs manual setup", never run. A failed required step reverts to the old commit before the app starts. A power cut mid-update is finished on the next boot. Offline boots run the current release.
+  - `verify` (after the app starts): waits for `birdpi-tts` and `birdpi-voice` to be active and TTS `/health` to answer, then requires 20 s with no restarts. If a fresh update is unhealthy, it rolls back to the last good commit, restarts the services, and re-checks. The rolled-back commit is skipped until the branch moves. If the old version is unhealthy too, the update is not blamed.
+  - `status`: prints `/var/lib/birdpi-update/state.json` (current/previous/last good/bad commits and the last 20 runs).
+  - `lms-rescan`: asks LMS to rescan its library, waiting for LMS to come up.
+  - Optional GitHub commit status (`birdpi/polly` context) on the deployed commit: pending → success / failure. Needs a fine-grained token in `/etc/birdpi/github_token`; skipped when absent; failures never block an update.
+  - Polly announces update results ("Update installed.", "Update failed. I went back to the previous version.", …) via the new bridge `say` action; silent when nothing changed.
+- `src/birdpi-ai-starter/systemd/birdpi-update.service` (oneshot, ordered before the app units) and `birdpi-update-verify.service` (after the app units, does not hold up boot).
+- `src/birdpi-ai-starter/install_updater.sh`: idempotent installer (updater, units, root-only `/etc/birdpi/update.conf`, optional token, persistent journald capped at 100 MB). Keeps an existing config.
+- `birdpi_bridge.py say --text "..."`: Polly speaks a system line through her LMS player with beak sync; respects the song gate; nothing is recorded as a joke play.
+- `src/birdpi-ai-starter/requirements-pi5.txt`: Polly's venv Python packages.
+- `BACKLOG.md`: project backlog.
+
+### Changed
+- `pi5_setup.sh` installs Python packages from `requirements-pi5.txt` (same packages as before).
+- `birdpi_bridge.py`: the per-host performance lock + LMS gate logic moved into `_perform_exclusive()`, shared by `roast` and `say`.
+
+### Internal
+- `tests/test_birdpi_update.py`: updater tests using throwaway git repos, a fake clock/systemd, a local fake GitHub API, and the installer run with `--prefix`. Two `say` tests in `tests/test_bridge_roast.py`. Full starter suite: 162 tests on macOS. **Not yet run on a Pi.**
+
 ## 0.13.0 - 2026-10-13
 ### Added
 - **Roast Master mode** (`src/roast_daemon.py`, `src/roast/`): standalone single-bird mode that roasts whoever walks up.

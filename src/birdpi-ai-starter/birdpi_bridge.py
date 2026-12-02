@@ -3,6 +3,7 @@
 
 'roast' selects and optionally performs Polly only: audio on Polly's own LMS player
 (or local ALSA fallback) with beak GPIO on this host.
+'say' has Polly speak a fixed system line (e.g. update status) the same way; nothing is recorded.
 In 4-bird mode the LMS performance gate keeps Polly and José's songs exclusive.
 'song-route' returns a routing plan only; this adapter does NOT start songs.
 """
@@ -72,6 +73,21 @@ def build_performer(cfg, sink):
                           min_closed_s=float(beak.get('min_closed_s',0.06)))
 
 
+def _perform_exclusive(gate, performer, wav, ranges, duration, max_wait_s):
+    """Returns the performer result, or None if a song kept the gate."""
+    # Serializes Polly performances from separate processes on this host.
+    lock_path=Path('data/birdpi-main-performance.lock')
+    lock_path.parent.mkdir(parents=True,exist_ok=True)
+    with lock_path.open('a+') as lock:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        if not gate.acquire(max_wait_s):
+            return None
+        try:
+            return performer.perform(wav,ranges,duration)
+        finally:
+            gate.release()
+
+
 def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=None, performer=None,
           max_wait_s=0.0):
     target=route(count,'polly','comedy')
@@ -92,18 +108,10 @@ def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=No
           'voice_model':meta.get('voice_model'),'speaker_id':meta.get('speaker_id'),'cache_key':key}
     result={'selected':ch,'route':vars(target),'audio_cues':cues,'recorded':False,'played':False,
             'gate':gate.kind}
-    # Serializes Polly performances from separate processes on this host.
-    lock_path=Path('data/birdpi-main-performance.lock')
-    lock_path.parent.mkdir(parents=True,exist_ok=True)
-    with lock_path.open('a+') as lock:
-        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
-        if not gate.acquire(max_wait_s):
-            result['reason']='song_playing'
-            return result
-        try:
-            perf=performer.perform(wav,cues['singing_ranges'],cues['duration'])
-        finally:
-            gate.release()
+    perf=_perform_exclusive(gate,performer,wav,cues['singing_ranges'],cues['duration'],max_wait_s)
+    if perf is None:
+        result['reason']='song_playing'
+        return result
     result['motor_output']=perf['beak']
     result['played']=perf['played']
     if perf.get('error'):
@@ -123,6 +131,25 @@ def play_roast(cfg, db_path, tags, listeners, session, tts_url):
                  float(cfg.get('queue',{}).get('polly_max_wait_s',300)))
 
 
+def say(text, db_path, tts_url, gate, performer, max_wait_s=0.0):
+    """Polly speaks a system line: no comedy selection, no play history."""
+    db=chirp_engine.connect(db_path)
+    wav,meta,_=chirp_engine.render(db,'polly',text,tts_url)
+    perf=_perform_exclusive(gate,performer,wav,meta.get('singing_ranges',[]),meta.get('duration'),max_wait_s)
+    if perf is None:
+        return {'text':text,'played':False,'reason':'song_playing'}
+    result={'text':text,'played':perf['played'],'motor_output':perf['beak']}
+    if perf.get('error'):
+        result['error']=perf['error']
+    return result
+
+
+def play_say(cfg, db_path, text, tts_url, max_wait_s):
+    sink,polly_id=build_sink(cfg)
+    gate=build_gate(cfg['bird_count'],cfg.get('lms'),exclude_ids=[polly_id] if polly_id else [])
+    return say(text,db_path,tts_url,gate,build_performer(cfg,sink),max_wait_s)
+
+
 def main():
     p=argparse.ArgumentParser(description='BirdPi v10 role/topology bridge')
     p.add_argument('--config',default=str(default_config_path()))
@@ -131,6 +158,7 @@ def main():
     sub.add_parser('status')
     sub.add_parser('song-route')
     a=sub.add_parser('roast');a.add_argument('--tags',required=True);a.add_argument('--listeners',default='');a.add_argument('--session',default='demo');a.add_argument('--play',action='store_true');a.add_argument('--tts-url',default='http://127.0.0.1:8081')
+    s=sub.add_parser('say');s.add_argument('--text',required=True);s.add_argument('--tts-url',default='http://127.0.0.1:8081');s.add_argument('--max-wait',type=float,default=30.0)
     args=p.parse_args()
     try:
         cfg=load_config(args.config)
@@ -146,6 +174,9 @@ def main():
         elif args.action=='song-route':
             result={'route':vars(route(count,'jose','sing')),'dispatched':False,
                     'note':'Pass this route to the existing BirdPi song scheduler; bridge does not invoke it'}
+        elif args.action=='say':
+            Path(args.db).parent.mkdir(parents=True,exist_ok=True)
+            result=play_say(cfg,args.db,args.text,args.tts_url,args.max_wait)
         else:
             Path(args.db).parent.mkdir(parents=True,exist_ok=True)
             listeners=[s.strip() for s in args.listeners.split(',') if s.strip()]

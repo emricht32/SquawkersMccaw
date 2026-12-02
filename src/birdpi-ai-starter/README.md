@@ -66,6 +66,27 @@ curl -sS -X POST http://127.0.0.1:8081/api/speech \
 
 This version deliberately binds to **127.0.0.1 only**. If you later allow remote devices to access it, avoid exposing the endpoint to the internet; there's no authentication. It stores generated WAV/JSON files under `output/server/`, so periodically clean up old files if disk use matters. `play:true` is a local convenience; it does not yet synchronize beak motor cues with playback.
 
+## SSH to the Pi while on a VPN
+
+If your normal SSH target is a `.local` name, first try the Pi's LAN IP with the VPN on. If that works, only name resolution is affected and no tunnel is needed.
+
+If the Pi's LAN IP is unreachable, [Cloudflare Access for SSH](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/) can carry a normal OpenSSH session over HTTPS. This needs a Cloudflare-managed domain, an identity you can sign in with, and a VPN policy that permits the connection. It does not need router port forwarding, a public port 22, or a second VPN on the Mac.
+
+1. In Cloudflare Zero Trust, create a self-hosted Access application for a dedicated hostname such as `ssh-polly.example.com`. Add an **Allow** policy for your exact sign-in email only. Configure the Access application before publishing the tunnel route; do not use a **Bypass** policy.
+2. Create a Cloudflare Tunnel in the dashboard. While you can still SSH to the Pi normally, follow the dashboard's Linux ARM instructions on the Pi to install `cloudflared` as a service. Keep the connector token on the Pi and out of the repo. Once the connector is healthy, add a published application route for the same Access hostname, with service type **SSH** and destination `127.0.0.1:22`.
+3. On the Mac, `brew install cloudflared`, then add this to `~/.ssh/config`. Use your Access hostname and the same Pi username you already use on the LAN.
+
+```sshconfig
+Host birdpi-vpn
+    HostName ssh-polly.example.com
+    User your-pi-user
+    ProxyCommand cloudflared access ssh --hostname %h
+```
+
+With the VPN on, run `ssh birdpi-vpn`. Complete the Cloudflare sign-in in your browser, then authenticate to the Pi as usual with your SSH key. If SSH prompts you about a new host key, compare the fingerprint against the known Pi fingerprint from your LAN connection before accepting it. To check the session, run `hostname` on the Pi.
+
+Keep the existing LAN SSH connection as a fallback. To turn off remote access, remove the published route or stop the `cloudflared` service on the Pi. If the VPN blocks this route or policy disallows it, use an approved split-tunnel or remote-access option instead.
+
 ## Milestone 3 — Local LLM to spoken speech
 
 Keep the existing `server.py` running on port 8081. In a separate shell:
