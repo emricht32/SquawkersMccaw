@@ -1,8 +1,9 @@
 import socket
 import threading
 import unittest
+from unittest import mock
 
-from lms_gate import (GateUnavailable, LmsPerformanceGate, NullGate, build_gate,
+from lms_gate import (GateUnavailable, LmsClient, LmsPerformanceGate, NullGate, build_gate,
                       parse_song_start)
 
 
@@ -188,6 +189,23 @@ class GateTest(unittest.TestCase):
         client.set('p1', mode='play')
         gate.on_song_start('p1')
         self.assertEqual(client.calls, [])
+
+
+class SyncPartnersTest(unittest.TestCase):
+    def partners(self, result):
+        client = LmsClient('127.0.0.1')
+        with mock.patch.object(client, 'rpc', return_value=result) as rpc:
+            value = client.sync_partners('polly')
+        rpc.assert_called_once_with('polly', ['sync', '?'])
+        return value
+
+    def test_unsynced_and_synced(self):
+        self.assertEqual(self.partners({'_sync': '-'}), [])
+        self.assertEqual(self.partners({'_sync': 'aa:bb,cc:dd'}), ['aa:bb', 'cc:dd'])
+
+    def test_missing_answer_fails_closed(self):
+        with self.assertRaises(GateUnavailable):
+            self.partners({})
 
 
 if __name__ == '__main__':

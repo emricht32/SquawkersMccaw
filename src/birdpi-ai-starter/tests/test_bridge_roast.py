@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -109,18 +111,99 @@ class BridgeRoastTest(unittest.TestCase):
                 self.run_roast(Gate(), Performer(), count=n)
 
     def test_say_speaks_as_polly_without_recording(self):
-        gate, perf = Gate(), Performer()
-        result = birdpi_bridge.say('Update installed.', self.db, 'http://x', gate, perf, 30.0)
-        self.assertEqual((result['played'], result['text']), (True, 'Update installed.'))
-        self.render.assert_called_once()
-        self.assertEqual(self.render.call_args.args[1:3], ('polly', 'Update installed.'))
-        self.assertEqual((perf.calls, gate.waits, gate.released), (1, [30.0], True))
-        self.assertEqual(self.plays(), 0)
-
-    def test_say_waits_out_songs(self):
         perf = Performer()
-        result = birdpi_bridge.say('Update installed.', self.db, 'http://x', Gate(allow=False), perf)
+        result = birdpi_bridge.say('Update installed.', self.db, 'http://x', perf)
+        self.assertEqual((result['played'], result['text']), (True, 'Update installed.'))
+        self.assertEqual(self.render.call_args.args[1:3], ('polly', 'Update installed.'))
+        self.assertEqual((perf.calls, self.plays()), (1, 0))
+
+    def test_say_waits_for_other_songs_and_never_stops_them(self):
+        clock = [0.0]
+        playing = {'jose': True}
+        perf = Performer()
+        sleep = lambda s: clock.__setitem__(0, clock[0] + s) or (clock[0] >= 3 and playing.clear())
+        result = birdpi_bridge.say('Hi.', self.db, 'http://x', perf, lambda: list(playing), 30.0,
+                                   sleep=sleep, clock=lambda: clock[0])
+        self.assertTrue(result['played'])
+        self.assertGreaterEqual(clock[0], 3)
+
+    def test_say_gives_up_when_songs_keep_playing(self):
+        clock = [0.0]
+        perf = Performer()
+        result = birdpi_bridge.say('Hi.', self.db, 'http://x', perf, lambda: ['jose'], 5.0,
+                                   sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
         self.assertEqual((result['played'], result['reason'], perf.calls), (False, 'song_playing', 0))
+
+
+class FakeLmsClient:
+    def __init__(self, partners=(), playing=()):
+        self.partners, self.playing, self.commands = list(partners), list(playing), []
+
+    def sync_partners(self, player_id):
+        return self.partners
+
+    def playing_players(self):
+        return self.playing
+
+    def stop(self, player_id):
+        self.commands.append(('stop', player_id))
+
+    def play(self, player_id):
+        self.commands.append(('play', player_id))
+
+
+class SayCliTest(unittest.TestCase):
+    """`birdpi_bridge.py say` end to end, with LMS, sink, performer and TTS faked."""
+
+    def setUp(self):
+        self.old = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        os.chdir(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.chdir, self.old)
+        with open('cfg.json', 'w') as f:
+            json.dump({'bird_count': 5, 'lms': {'host': '127.0.0.1'}, 'audio': {'output': 'lms'}}, f)
+        for target, value in (('render', (b'RIFF', META, 'k')),):
+            patcher = mock.patch.object(chirp_engine, target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sink = mock.patch.object(birdpi_bridge, 'build_sink', return_value=(object(), 'polly-mac'))
+        sink.start()
+        self.addCleanup(sink.stop)
+        self.perf = Performer()
+        perf = mock.patch.object(birdpi_bridge, 'build_performer', return_value=self.perf)
+        perf.start()
+        self.addCleanup(perf.stop)
+
+    def run_say(self, client):
+        out = io.StringIO()
+        with mock.patch.object(birdpi_bridge, 'make_client', return_value=client), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                birdpi_bridge.main(['--config', 'cfg.json', '--db', 'c.sqlite', 'say', '--text', 'Hi.',
+                                    '--max-wait', '0'])
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_speaks_and_exits_zero(self):
+        client = FakeLmsClient()
+        code, out, _ = self.run_say(client)
+        self.assertEqual((code, json.loads(out)['played'], self.perf.calls), (0, True, 1))
+        self.assertEqual(client.commands, [])
+
+    def test_refuses_when_polly_is_synced(self):
+        client = FakeLmsClient(partners=['jose-mac'])
+        code, _, err = self.run_say(client)
+        self.assertEqual((code, self.perf.calls), (2, 0))
+        self.assertIn('synced', err)
+
+    def test_song_playing_exits_three_and_touches_no_player(self):
+        client = FakeLmsClient(playing=['jose-mac', 'polly-mac'])
+        code, out, _ = self.run_say(client)
+        self.assertEqual((code, json.loads(out)['reason'], self.perf.calls), (3, 'song_playing', 0))
+        self.assertEqual(client.commands, [])
 
 
 class ConfigTest(unittest.TestCase):

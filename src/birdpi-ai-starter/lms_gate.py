@@ -50,6 +50,14 @@ class LmsClient:
         return [p['playerid'] for p in result.get('players_loop', [])
                 if str(p.get('isplaying', 0)) == '1' and p.get('playerid')]
 
+    def sync_partners(self, player_id):
+        """Players synced with player_id; fails closed if LMS gives no answer."""
+        result = self.rpc(player_id, ['sync', '?'])
+        if '_sync' not in result:
+            raise GateUnavailable(f'LMS did not report sync state for {player_id}')
+        value = str(result['_sync']).strip()
+        return [] if value in ('-', '') else value.split(',')
+
     def stop(self, player_id):
         self.rpc(player_id, ['stop'])
 

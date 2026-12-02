@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
+## 0.15.0 - 2026-12-02
+Fixes from an independent audit of 0.14.0. **0.14.0 should not be installed.**
+
+### Changed
+- **Updater is code only.** The automatic post-update steps (pip, comedy-library import, music rsync, LMS rescan) and the `lms-rescan` command are removed. Changes to `requirements-pi5.txt`, the comedy library, `music/`, and the setup/install scripts (now including `setup_llm.sh`, `vision/install_vision.sh`, `voice/install_voice.sh`) are reported as "needs manual setup", because checking out an older commit could not undo them.
+- **Power-cut-safe state machine.** Each transition is a single fsynced write, and the state directory is fsynced too. An interrupted install or revert is recorded as `op: {kind, from, target}` and finished exactly as recorded on the next boot, without fetching again. A revert can no longer turn into a reinstall of the rejected commit.
+- **Honest rollback.** The app is stopped before the checkout changes and started afterwards. A failed stop, checkout or start (including `systemctl` timeouts) reports `rollback-failed` and never marks anything good. The interrupted revert finishes at the next boot.
+- `pending_verify` now holds the SHA it is for. A healthy ordinary boot records the baseline (`last_good`, `current`). When the previous version is also unhealthy, the rejected commit stays marked bad (`rollback-unhealthy`); to retry, push a new commit.
+- The health check polls through the whole settle window and takes its restart baseline from the same probe that first passed.
+- `check` takes the same lock as `boot` and `verify`. Its only write is the private ref `refs/birdpi/deploy`.
+- Config: branch names are validated with `git check-ref-format`, `remote_url` must be `https://` or an absolute path, and the GitHub repo is inferred only from `https://github.com/...`.
+- GitHub commit statuses use fixed descriptions only (the repo is public). Failed posts are queued and retried on the next run. The token is format-checked and never echoed.
+- `birdpi_bridge.py say` never stops or starts another LMS player: it waits for other songs to finish. It refuses to speak if `birdpi-polly` is synced with any player, and exits with code 3 when nothing was played. Roasts are unchanged.
+- `install_updater.sh` re-asserts `/etc/birdpi` ownership and permissions (0700, files 0600) on every run.
+
+### Added
+- The updater blocks a commit that would overwrite untracked or ignored local files (e.g. `config/*.local.json`, `data/`).
+- `LmsClient.sync_partners()`, which raises an error instead of guessing when LMS gives no answer.
+
+### Internal
+- Updater tests rewritten around the audit scenarios: power cut at each transition, interrupted revert, failed stop/checkout/start, SHA binding, collisions, retried statuses, and token handling. Bridge `say` is now tested through the CLI. Full starter suite: 158 tests on macOS, Python 3.11 grammar check. **Not yet run on a Pi.**
+
 ## 0.14.0 - 2026-12-02
 ### Added
 - **Push-to-deploy updater for the Pi 5 / Polly** (`src/birdpi-ai-starter/birdpi_update.py`, stdlib only, installed as `/usr/local/sbin/birdpi-update`). Deploy = `git push origin HEAD:deploy/polly`, then reboot Polly; no SSH needed.

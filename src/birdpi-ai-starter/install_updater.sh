@@ -78,6 +78,14 @@ if [[ -n "$TOKEN_FILE" ]]; then
     install -m 0600 "$TOKEN_FILE" "$ETC/github_token"
 fi
 
+# Re-assert ownership/modes on every run, in case an earlier edit loosened them.
+chmod 0700 "$ETC"
+chmod 0600 "$ETC/update.conf"
+[[ -f "$ETC/github_token" ]] && chmod 0600 "$ETC/github_token"
+if [[ -z "$PREFIX" ]]; then
+    chown -R root:root "$ETC"
+fi
+
 echo "== persistent journal (logs survive reboots, capped for the SD card)"
 cat > "$JOURNALD/birdpi.conf" <<'EOF'
 [Journal]
