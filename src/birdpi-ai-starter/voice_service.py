@@ -138,8 +138,11 @@ def main():
             sys.path.append(str(REPO_DIR / 'src'))
         from roast.speech import Listener
         voice = cfg.get('voice', {})
+        (BASE_DIR / 'data').mkdir(exist_ok=True)
+        # birdpi-update reads this to tell "listening" apart from "process alive".
         stt = {'vosk_model': str(REPO_DIR / voice.get('vosk_model', 'models/vosk-model-small-en-us-0.15')),
-               'device': voice.get('mic_device', 'default'), 'min_chars': 3}
+               'device': voice.get('mic_device', 'default'), 'min_chars': 3,
+               'heartbeat_file': str(BASE_DIR / 'data' / 'voice.heartbeat')}
         Listener(stt, events).start()
 
     log.info('Voice service ready: %d birds, adult_mode=%s, %d songs',

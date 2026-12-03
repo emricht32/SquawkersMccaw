@@ -14,18 +14,18 @@ New ideas go to **Inbox**, never into the active task.
 - _(none)_
 
 ### Ready (max 3)
-1. **DEV-23** — Re-audit v0.15.0 with the second model (30 min, Mac) — same prompt as DEV-17, plus "verify each 0.14.0 finding is fixed". Fix anything High before the session.
+1. **DEV-24** — Optionally re-audit v0.15.1 once more with the second model. v0.14.0 and v0.15.0 must not be installed.
 2. **DEV-18** — Create the GitHub token (10 min): fine-grained, this repo only, "Commit statuses: Read and write", nothing else; save it to a file you'll copy to the Pi.
 3. **Setup session** (off VPN, Pi 5) — checklist below. Last SSH.
 
-**Setup-session checklist (last SSH, Pi 5).** `<A>` = the `v0.15.0` commit.
+**Setup-session checklist (last SSH, Pi 5).** `<A>` = the `v0.15.1` commit.
 1. DEV-01/02: `systemctl status birdpi-tts birdpi-voice lyrionmusicserver`; in the repo: `git status` (must be clean), `git rev-parse HEAD` + branch (write down = manual fallback). `ls config/*.local.json data/` (local state the updater will protect).
-2. On the Pi: `git fetch https://github.com/emricht32/SquawkersMccaw v0.15.0 && git checkout --detach FETCH_HEAD` (= `<A>`).
-3. From the Mac: `git push https://github.com/emricht32/SquawkersMccaw.git 'v0.15.0^{commit}:refs/heads/deploy/polly'` (deploy branch = what the Pi now runs).
+2. On the Pi: `git fetch https://github.com/emricht32/SquawkersMccaw v0.15.1 && git checkout --detach FETCH_HEAD` (= `<A>`), then `sudo systemctl restart birdpi-tts birdpi-voice`.
+3. From the Mac: `git push https://github.com/emricht32/SquawkersMccaw.git 'v0.15.1^{commit}:refs/heads/deploy/polly'` (deploy branch = what the Pi now runs).
 4. DEV-03: `git ls-remote https://github.com/emricht32/SquawkersMccaw deploy/polly` on the Pi.
 5. `sudo ./src/birdpi-ai-starter/install_updater.sh --user $USER --github-token-file <token>`; then `shred -u <token>`.
-6. `sudo birdpi-update check` → expect `status=up-to-date`. Check LMS sync format once: `curl -s -d '{"id":1,"method":"slim.request","params":["<polly mac>",["sync","?"]]}' localhost:9000/jsonrpc.js` → expect `"_sync":"-"`.
-7. DEV-11: `sudo reboot`; after ~3 min `sudo birdpi-update status` (expect `last_good` = `<A>`), `journalctl -u birdpi-update -u birdpi-update-verify -b`. Then push a harmless commit to `deploy/polly`, reboot, expect GitHub ✅ and "Update installed."
+6. `sudo birdpi-update check` → expect `status=up-to-date`. Check LMS sync format once: `curl -s -d '{"id":1,"method":"slim.request","params":["<polly mac>",["sync","?"]]}' localhost:9000/jsonrpc.js` → expect `"_sync":"-"`. Check the new health signals: `curl -s 'localhost:8081/health/speech?bird=polly'` → `"ok": true`; `cat src/birdpi-ai-starter/data/voice.heartbeat` twice, 10 s apart → `monotonic` grows.
+7. DEV-11: `sudo reboot`; after ~3 min `sudo birdpi-update status` (expect `last_good` = `<A>`; the first boot only records this baseline), `journalctl -u birdpi-update -u birdpi-update-verify -b`. Then push a harmless commit to `deploy/polly`, reboot, expect GitHub ✅ and "Update installed."
 8. DEV-13 (don't give up SSH until these pass on the real Pi): reboot with network unplugged (current release boots; note how long `network-online` waits); push a deliberately broken commit (e.g. `birdpi-voice` exits at start), reboot, confirm `git rev-parse HEAD` = previous SHA, both services running, GitHub ❌ on the broken commit, Polly says the rollback line (or `notify_warning` in `birdpi-update status`).
 
 ### Audit triage (DEV-17, 2026-12-02) — all fixed in v0.15.0 (DEV-19..22); v0.14.0 must not be installed
@@ -38,10 +38,20 @@ New ideas go to **Inbox**, never into the active task.
 | Commit that starts tracking an ignored local file overwrites it | Real bug | DEV-20 |
 | `say` can stop/restart other birds' songs; doesn't check Polly sync | Partly by design (roasts use the same gate), but wrong for announcements | DEV-21 |
 | `pending_verify` not SHA-bound; clearing `bad` can flip-flop each reboot | Real | DEV-19 |
-| Health passes with voice process up but not working | Accepted limitation for now | Inbox |
+| Health passes with voice process up but not working | Fixed after re-audit: mic heartbeat + real synthesis check | DEV-23 |
 | Music rsync edge cases | Moot once music is manual | DEV-20 |
 | Notifications: `say` exits 0 when skipped; raw errors in public status | Real | DEV-21 |
 | Low: ref validation, installer re-asserting modes, manual-path list, docs wording ("two oneshots", "never changes files") | Real, cheap | DEV-22 |
+
+### Re-audit (DEV-23, 2026-12-02) of v0.15.0 — all fixed in v0.15.1 (see CHANGELOG); v0.15.0 must not be installed
+| Finding | Fix |
+|---|---|
+| High: file in the way of a new directory deleted by forced checkout; rollback/resume unchecked | Collision check covers parents, dir→file, symlinks; runs before install, resume, rollback |
+| High: revert op cleared before the fallback was started and checked | Op kept until verify checks the fallback |
+| High: newer install could stack on an unverified one; rollback target unverified | Boot installs only on `last_good` |
+| Medium: outcome and GitHub status written separately; stale "pending" could be posted last | Same write; one status per commit |
+| Medium: sync checked before synthesis/wait only | Rechecked right before LMS play |
+| Medium: health didn't prove speech or listening | Mic heartbeat + synthesis self-test |
 
 ### Blocked
 - _(none)_

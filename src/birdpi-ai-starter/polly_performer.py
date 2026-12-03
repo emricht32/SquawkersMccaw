@@ -129,8 +129,12 @@ class LmsSink:
         self.server_factory = server_factory
         self.server = None
         self.mode = None
+        # Called right before LMS is told to play; raise to refuse.
+        self.before_play = None
 
     def start(self, wav_path, duration):
+        if self.before_play:
+            self.before_play()
         self.duration = duration or 0.0
         self.mode = None
         self.anchor = None

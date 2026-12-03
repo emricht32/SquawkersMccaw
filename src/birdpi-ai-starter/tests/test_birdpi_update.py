@@ -1,5 +1,6 @@
 import configparser
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,20 +31,29 @@ def git(cwd, *args):
 
 
 class FakeSystem:
-    """Clock-driven fake: `states(name, t)` -> (ActiveState, NRestarts); `http(t)` -> bool."""
+    """Clock-driven fake: `states(name, t)` -> (ActiveState, NRestarts); `http`/`speech`/`heartbeat` take t."""
 
-    def __init__(self, states=None, http=None, stop_error=None, start_error=None):
+    def __init__(self, states=None, http=None, stop_error=None, start_error=None, speech=None, heartbeat=None):
         self.t = 0.0
         self.states = states or (lambda name, t: ('active', 0))
         self.http = http or (lambda t: True)
+        self.speech = speech or (lambda t: True)
+        self.heartbeat = heartbeat or (lambda t: 1.0)
         self.stop_error, self.start_error = stop_error, start_error
         self.calls = []
+        self.speech_checks = 0
 
     def service(self, name):
         return self.states(name, self.t)
 
-    def http_ok(self, url):
+    def http_ok(self, url, timeout=5.0):
+        if '/health/speech' in url:
+            self.speech_checks += 1
+            return self.speech(self.t)
         return self.http(self.t)
+
+    def heartbeat_age(self, path):
+        return self.heartbeat(self.t)
 
     def now(self):
         return self.t
@@ -83,6 +94,8 @@ class RepoFixture(unittest.TestCase):
         self.config_path = self.root / 'update.conf'
         self.state = State(self.root / 'state')
         self.write_config()
+        # v1 has passed verify: updates may be stacked on it.
+        self.state.update(last_good=self.v1)
 
     def write_config(self, **overrides):
         data = {'repo_dir': str(self.pi), 'remote_url': str(self.origin), 'branch': BRANCH,
@@ -104,6 +117,17 @@ class RepoFixture(unittest.TestCase):
 
     def push_v2(self):
         return self.push({'app.py': 'v2\n'})
+
+    def push_removal(self, name, files):
+        git(self.dev, 'rm', '--quiet', name)
+        return self.push(files)
+
+    def install_verified(self, files):
+        """Push `files`, install them and pass verify, so they become the new baseline."""
+        sha = self.push(files)
+        boot(self.cfg, self.state)
+        verify_and_recover(self.cfg, self.state, FakeSystem())
+        return sha
 
     def head(self):
         return git(self.pi, 'rev-parse', 'HEAD')
@@ -130,6 +154,8 @@ class ConfigTests(unittest.TestCase):
         cfg = self.load({'unknown_key': 1})
         self.assertEqual(cfg.services, ['birdpi-tts', 'birdpi-voice'])
         self.assertEqual(cfg.health_url, 'http://127.0.0.1:8081/health')
+        self.assertEqual(cfg.speech_url, 'http://127.0.0.1:8081/health/speech?bird=polly')
+        self.assertEqual(cfg.voice_heartbeat, 'src/birdpi-ai-starter/data/voice.heartbeat')
         self.assertEqual(cfg.github_repo, 'o/r')
         self.assertEqual(cfg.state_dir, Path('/var/lib/birdpi-update'))
 
@@ -227,19 +253,32 @@ class BootTests(RepoFixture):
         # One write before the checkout (op), one after it (everything else) - never split.
         self.assertEqual(writes[0], {'op': {'kind': 'install', 'from': self.v1, 'target': new}})
         self.assertEqual(writes[1], {'op': None, 'current': new, 'pending_verify': new, 'needs_manual': [],
-                                     'rollback_to': self.v1})
+                                     'rollback_to': self.v1,
+                                     'unposted': [[new, 'pending', 'Installed on Polly, checking health']]})
         self.assertEqual(len(writes), 2)
 
-    def test_rollback_target_prefers_last_good(self):
-        self.state.update(last_good='abc123')
-        self.push_v2()
-        boot(self.cfg, self.state)
-        self.assertEqual(self.state.load()['rollback_to'], 'abc123')
+    def test_never_stacks_an_update_on_an_unverified_release(self):
+        for last_good in (None, 'not-head'):
+            with self.subTest(last_good=last_good):
+                self.state.update(last_good=last_good)
+                new = self.push({'app.py': f'{last_good}\n'})
+                result = boot(self.cfg, self.state)
+                self.assertEqual((result.status, result.exit_code, self.head()), ('unverified', EXIT_OK, self.v1))
+                self.assertEqual(self.state.load()['unposted'][-1][:2], [new, 'pending'])
 
-    def test_redeploying_last_good_rolls_back_to_where_it_came_from(self):
-        new = self.push_v2()
+    def test_an_install_cut_off_before_verify_is_verified_before_anything_newer(self):
+        a = self.push_v2()
         boot(self.cfg, self.state)
-        self.state.update(last_good=self.v1)
+        self.push({'app.py': 'v3\n'})
+        self.assertEqual(boot(self.cfg, self.state).status, 'unverified')
+        self.assertEqual((self.head(), self.state.load()['pending_verify']), (a, a))
+        report = verify_and_recover(self.cfg, self.state, FakeSystem())
+        self.assertEqual((report.status, report.fresh), ('healthy', True))
+        self.assertEqual(boot(self.cfg, self.state).status, 'applied')
+        self.assertEqual(self.state.load()['rollback_to'], a)
+
+    def test_redeploying_an_older_commit_rolls_back_to_the_verified_one(self):
+        new = self.install_verified({'app.py': 'v2\n'})
         git(self.dev, 'push', '--quiet', '--force', str(self.origin), f'{self.v1}:refs/heads/{BRANCH}')
         boot(self.cfg, self.state)
         self.assertEqual(self.state.load()['rollback_to'], new)
@@ -269,6 +308,27 @@ class BootTests(RepoFixture):
         self.assertEqual(self.head(), self.v1)
         self.assertEqual((self.pi / 'local.json').read_text(), '{"device": "polly"}')
         self.assertEqual((self.pi / 'data' / 'chirps.sqlite').read_text(), 'history')
+
+    def test_local_file_in_the_way_of_a_new_directory_is_blocked(self):
+        (self.pi / 'settings').write_text('mine')
+        self.push({'settings/new.json': '{}'})
+        result = boot(self.cfg, self.state)
+        self.assertEqual((result.status, result.collisions), ('blocked', ['settings']))
+        self.assertEqual((self.pi / 'settings').read_text(), 'mine')
+
+    def test_local_files_inside_a_directory_that_becomes_a_file_are_blocked(self):
+        (self.pi / 'data').mkdir()
+        (self.pi / 'data' / 'chirps.sqlite').write_text('history')
+        self.push({'data': 'now a file\n'})
+        result = boot(self.cfg, self.state)
+        self.assertEqual((result.status, result.collisions), ('blocked', ['data/chirps.sqlite']))
+        self.assertEqual((self.pi / 'data' / 'chirps.sqlite').read_text(), 'history')
+
+    def test_local_symlink_in_the_way_is_blocked(self):
+        (self.pi / 'cache').symlink_to(self.root)
+        self.push({'cache/x.txt': 'x'})
+        self.assertEqual(boot(self.cfg, self.state).collisions, ['cache'])
+        self.assertTrue((self.pi / 'cache').is_symlink())
 
     def test_offline_keeps_current_release(self):
         self.push_v2()
@@ -308,19 +368,42 @@ class BootTests(RepoFixture):
         boot(self.cfg, self.state)
         self.assertEqual(self.state.load()['pending_verify'], new)
 
-    def test_power_cut_mid_revert_finishes_revert_and_never_reapplies_bad(self):
+    def test_resume_accepts_files_the_cut_off_checkout_already_wrote(self):
+        new = self.push({'added.txt': 'from git\n', 'app.py': 'v2\n'})
+        check(self.cfg)
+        self.state.update(op={'kind': 'install', 'from': self.v1, 'target': new})
+        (self.pi / 'added.txt').write_text('from git\n')
+        self.assertEqual(boot(self.cfg, self.state).status, 'resumed-install')
+        self.assertEqual(self.head(), new)
+
+    def test_resume_never_overwrites_a_local_file(self):
+        new = self.push({'added.txt': 'from git\n'})
+        check(self.cfg)
+        op = {'kind': 'install', 'from': self.v1, 'target': new}
+        self.state.update(op=op)
+        (self.pi / 'added.txt').write_text('mine\n')
+        with self.assertRaisesRegex(UpdateError, 'would overwrite local files: added.txt'):
+            boot(self.cfg, self.state)
+        self.assertEqual(((self.pi / 'added.txt').read_text(), self.state.load()['op']), ('mine\n', op))
+
+    def test_power_cut_mid_revert_keeps_the_revert_until_verify_checks_it(self):
         bad = self.push_v2()
         boot(self.cfg, self.state)
-        self.state.update(op={'kind': 'revert', 'from': bad, 'target': self.v1}, bad=bad, pending_verify=None)
-        result = boot(self.cfg, self.state)
-        self.assertEqual((result.status, self.head()), ('resumed-revert', self.v1))
+        op = {'kind': 'revert', 'from': bad, 'target': self.v1}
+        self.state.update(op=op, bad=bad, pending_verify=None)
+        for _ in range(2):
+            result = boot(self.cfg, self.state)
+            self.assertEqual((result.status, self.head(), self.state.load()['op']), ('resumed-revert', self.v1, op))
+        report = verify_and_recover(self.cfg, self.state, FakeSystem())
+        self.assertEqual((report.status, report.checked, report.rolled_back_to), ('rolled-back', bad, self.v1))
         st = self.state.load()
-        self.assertEqual((st['op'], st['current'], st['pending_verify'], st['bad']), (None, self.v1, None, bad))
+        self.assertEqual((st['op'], st['current'], st['last_good'], st['bad']), (None, self.v1, self.v1, bad))
+        self.assertEqual(st['unposted'][-1][:2], [bad, 'failure'])
         self.assertEqual(boot(self.cfg, self.state).status, 'skipped-bad')
         self.assertEqual(self.head(), self.v1)
 
     def test_corrupt_state_file_is_ignored(self):
-        self.state.dir.mkdir(parents=True)
+        self.state.dir.mkdir(parents=True, exist_ok=True)
         self.state.path.write_text('{"op": {"kin')
         self.assertEqual(boot(self.cfg, self.state).status, 'up-to-date')
 
@@ -360,6 +443,20 @@ class VerifyTimingTests(unittest.TestCase):
 
     def test_health_url_optional(self):
         self.assertTrue(verify(self.cfg(health_url=None), FakeSystem(http=lambda t: False)).healthy)
+
+    def test_voice_must_be_hearing_the_mic(self):
+        for age in (None, 16.0):
+            with self.subTest(age=age):
+                result = verify(self.cfg(), FakeSystem(heartbeat=lambda t: age))
+                self.assertEqual(result.problems, ['voice service is not hearing the mic'])
+        self.assertTrue(verify(self.cfg(voice_heartbeat=None), FakeSystem(heartbeat=lambda t: None)).healthy)
+
+    def test_polly_must_actually_synthesize_once_settled(self):
+        fake = FakeSystem(speech=lambda t: False)
+        result = verify(self.cfg(), fake)
+        self.assertEqual((result.healthy, result.problems), (False, ['TTS cannot synthesize Polly speech']))
+        self.assertEqual(fake.speech_checks, 1)
+        self.assertTrue(verify(self.cfg(speech_url=None), FakeSystem(speech=lambda t: False)).healthy)
 
 
 class RollbackTests(RepoFixture):
@@ -447,6 +544,63 @@ class RollbackTests(RepoFixture):
         self.assertEqual(self.state.load()['bad'], bad)
         self.assertEqual(boot(self.cfg, self.state).status, 'skipped-bad')
 
+    def test_failed_start_keeps_the_revert_until_the_fallback_is_checked(self):
+        bad = self.deploy_v2()
+        report = verify_and_recover(self.cfg, self.state, self.broken_when_v2(start_error='start timed out'))
+        self.assertEqual((report.status, self.head()), ('rollback-failed', self.v1))
+        self.assertEqual(self.state.load()['op'], {'kind': 'revert', 'from': bad, 'target': self.v1})
+        self.assertEqual(boot(self.cfg, self.state).status, 'resumed-revert')
+        report = verify_and_recover(self.cfg, self.state, self.broken_when_v2())
+        self.assertEqual((report.status, report.checked, report.exit_code), ('rolled-back', bad, EXIT_ROLLED_BACK))
+        self.assertIsNone(self.state.load()['op'])
+
+    def test_rollback_never_overwrites_local_files(self):
+        self.install_verified({'notes.txt': 'tracked\n'})
+        bad = self.push_removal('notes.txt', {'app.py': 'v2\n'})
+        boot(self.cfg, self.state)
+        (self.pi / 'notes.txt').write_text('mine\n')
+        fake = self.broken_when_v2()
+        report = verify_and_recover(self.cfg, self.state, fake)
+        self.assertEqual((report.status, fake.calls), ('rollback-failed', []))
+        self.assertIn('notes.txt', report.error)
+        self.assertEqual(((self.pi / 'notes.txt').read_text(), self.head()), ('mine\n', bad))
+        st = self.state.load()
+        self.assertEqual((st.get('op'), st['bad'], st['pending_verify']), (None, bad, None))
+
+    def test_rollback_never_discards_tracked_edits(self):
+        self.deploy_v2()
+        (self.pi / '.gitignore').write_text('edited on the pi\n')
+        report = verify_and_recover(self.cfg, self.state, self.broken_when_v2())
+        self.assertEqual(report.status, 'rollback-failed')
+        self.assertEqual((self.pi / '.gitignore').read_text(), 'edited on the pi\n')
+
+    def test_unfinished_install_is_left_to_boot(self):
+        new = self.push_v2()
+        self.state.update(op={'kind': 'install', 'from': self.v1, 'target': new})
+        fake = FakeSystem(states=lambda n, t: ('failed', 0))
+        report = verify_and_recover(self.cfg, self.state, fake)
+        self.assertEqual((report.status, report.exit_code, fake.calls), ('interrupted', EXIT_ERROR, []))
+        self.assertEqual(self.state.load()['last_good'], self.v1)
+
+    def test_fresh_failure_with_nowhere_to_go_is_recorded_once(self):
+        new = self.deploy_v2()
+        self.state.update(rollback_to=None)
+        report = verify_and_recover(self.cfg, self.state, self.broken_when_v2())
+        self.assertEqual(report.status, 'unhealthy')
+        st = self.state.load()
+        self.assertEqual((st['pending_verify'], st['unposted'][-1]), (None, [new, 'failure', 'Unhealthy on Polly']))
+
+    def test_outcome_and_its_status_are_one_write(self):
+        new = self.deploy_v2()
+        writes = []
+        real_update = State.update
+        with mock.patch.object(State, 'update', autospec=True,
+                               side_effect=lambda s, **kw: writes.append(kw) or real_update(s, **kw)):
+            verify_and_recover(self.cfg, self.state, FakeSystem())
+        self.assertEqual(len(writes), 1)
+        self.assertEqual((writes[0]['pending_verify'], writes[0]['last_good']), (None, new))
+        self.assertEqual(writes[0]['unposted'], [[new, 'success', 'Healthy on Polly']])
+
 
 class SystemTests(unittest.TestCase):
     def test_parses_systemctl_show(self):
@@ -480,6 +634,28 @@ class SystemTests(unittest.TestCase):
         self.assertFalse(System().http_ok(f'{base}/broken'))
         self.assertFalse(System().http_ok('http://127.0.0.1:1/health'))
 
+    def test_heartbeat_age_is_bound_to_this_boot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'voice.heartbeat'
+            self.assertIsNone(System().heartbeat_age(path))
+            with mock.patch('birdpi_update._boot_id', return_value='boot-a'):
+                path.write_text(json.dumps({'boot_id': 'boot-a', 'monotonic': time.monotonic() - 3}))
+                self.assertAlmostEqual(System().heartbeat_age(path), 3, delta=1)
+                path.write_text(json.dumps({'boot_id': 'boot-b', 'monotonic': time.monotonic()}))
+                self.assertIsNone(System().heartbeat_age(path))
+                path.write_text('{"boot_id": "boot-a"')
+                self.assertIsNone(System().heartbeat_age(path))
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'roast.speech needs numpy')
+    def test_reads_the_heartbeat_the_voice_service_writes(self):
+        sys.path.insert(0, str(REPO_ROOT / 'src'))
+        self.addCleanup(sys.path.remove, str(REPO_ROOT / 'src'))
+        from roast.speech import write_heartbeat
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'voice.heartbeat'
+            write_heartbeat(str(path), time.monotonic())
+            self.assertLess(System().heartbeat_age(path), 2)
+
 
 def boot_result(status, **kw):
     return BootResult(status, local='old', remote='new', **kw)
@@ -493,6 +669,7 @@ class GithubStatusMappingTests(unittest.TestCase):
     def test_boot(self):
         self.assertEqual(github_status('boot', boot_result('applied'))[:2], ('new', 'pending'))
         self.assertEqual(github_status('boot', boot_result('resumed-install'))[:2], ('new', 'pending'))
+        self.assertEqual(github_status('boot', boot_result('unverified'))[:2], ('new', 'pending'))
         self.assertEqual(github_status('boot', boot_result('blocked', modified=['a.py'])),
                          ('new', 'failure', 'Not installed: files were edited on Polly'))
         self.assertEqual(github_status('boot', boot_result('blocked', collisions=['local.json']))[2],
@@ -632,17 +809,27 @@ class NotifyCliTests(RepoFixture):
         self.assertEqual((self.gh.posts[0]['sha'], self.gh.posts[0]['state']), (new, 'failure'))
         self.assertEqual(self.said.read_text(), 'Update skipped because of local changes on me.\n')
 
-    def test_failed_posts_are_retried_on_the_next_run(self):
+    def test_failed_posts_are_retried_and_only_the_newest_status_survives(self):
         new = self.push_v2()
         self.gh.code = 503
         code, out, _ = self.run_cli('boot')
         self.assertEqual(code, EXIT_OK)
         self.assertIn('notify_warning=GitHub status not posted: HTTP 503', out)
-        self.assertEqual(len(self.state.load()['unposted']), 1)
+        self.assertEqual(self.state.load()['unposted'], [[new, 'pending', 'Installed on Polly, checking health']])
         self.gh.code = 201
         self.verify_cli()
-        self.assertEqual([(p['sha'], p['state']) for p in self.gh.posts], [(new, 'pending'), (new, 'success')])
+        # The stale 'pending' is never posted after (or instead of) the outcome.
+        self.assertEqual([(p['sha'], p['state']) for p in self.gh.posts], [(new, 'success')])
         self.assertEqual(self.state.load()['unposted'], [])
+
+    def test_failed_outcome_post_is_retried_on_the_next_run(self):
+        new = self.push_v2()
+        self.run_cli('boot')
+        self.gh.code = 503
+        self.verify_cli()
+        self.gh.code = 201
+        self.run_cli('boot')
+        self.assertEqual([(p['sha'], p['state']) for p in self.gh.posts], [(new, 'pending'), (new, 'success')])
 
     def test_announce_failure_is_a_warning(self):
         self.write_config(github_api=self.gh.url, github_repo='o/r', github_token_file=str(self.token),

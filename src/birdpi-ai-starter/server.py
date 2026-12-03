@@ -11,7 +11,7 @@ import uuid
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from speech_animation import phonemes_to_ranges, pcm_to_ranges, merge_ranges
 
 log = logging.getLogger('birdpi.tts')
@@ -54,19 +54,34 @@ class SpeechService:
         path = Path('voices') / (model + '.onnx') if model else self.default_voice
         return profile, path
 
-    def generate(self, text: str, bird: str, play: bool = False):
+    def _syn_config(self, profile):
         from piper import SynthesisConfig
+        cfg_fields = inspect.signature(SynthesisConfig).parameters
+        requested = {
+            'speaker_id': profile.get('speaker_id'),
+            'length_scale': profile.get('length_scale', 1.0),
+            'noise_scale': profile.get('noise_scale', 0.667),
+            'noise_w_scale': profile.get('noise_w', 0.8),
+        }
+        return SynthesisConfig(**{k: v for k, v in requested.items() if k in cfg_fields and v is not None})
+
+    def self_test(self, bird: str):
+        """Synthesize a short line with the bird's real voice; nothing is written or played."""
+        profile, path = self.profile_for(bird)
+        started = time.perf_counter()
+        with self.lock:
+            voice = self._load(path)
+            size = sum(len(chunk.audio_int16_bytes)
+                       for chunk in voice.synthesize('Ready.', syn_config=self._syn_config(profile)))
+        if not size:
+            raise RuntimeError('Piper returned no speech audio')
+        return {'voice_model': path.stem, 'synthesis_s': round(time.perf_counter() - started, 3)}
+
+    def generate(self, text: str, bird: str, play: bool = False):
         profile, path = self.profile_for(bird)
         with self.lock:
             voice = self._load(path)
-            cfg_fields = inspect.signature(SynthesisConfig).parameters
-            requested = {
-                'speaker_id': profile.get('speaker_id'),
-                'length_scale': profile.get('length_scale', 1.0),
-                'noise_scale': profile.get('noise_scale', 0.667),
-                'noise_w_scale': profile.get('noise_w', 0.8),
-            }
-            cfg = SynthesisConfig(**{k: v for k, v in requested.items() if k in cfg_fields and v is not None})
+            cfg = self._syn_config(profile)
             started = time.perf_counter()
             sample_rate = None
             frames = bytearray()
@@ -138,6 +153,15 @@ def make_handler(service):
             path = urlsplit(self.path).path
             if path == '/health':
                 return self.reply_json(200, {'ok': True, 'model_load_s': round(service.load_s, 3)})
+            if path == '/health/speech':
+                bird = parse_qs(urlsplit(self.path).query).get('bird', ['polly'])[0]
+                try:
+                    return self.reply_json(200, {'ok': True, **service.self_test(bird)})
+                except ValueError as exc:
+                    return self.reply_json(400, {'error': str(exc)})
+                except Exception:
+                    log.exception('Speech self-test failed')
+                    return self.reply_json(503, {'error': 'Speech synthesis failed'})
             if path.startswith('/api/audio/'):
                 audio_id = path.removeprefix('/api/audio/')
                 if len(audio_id) != 32 or any(c not in '0123456789abcdef' for c in audio_id):

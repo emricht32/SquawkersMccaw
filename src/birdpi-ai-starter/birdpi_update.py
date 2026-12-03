@@ -9,10 +9,14 @@ Updates are code only: dependency, catalog, music and setup changes are reported
   birdpi-update check     fetch + compare (updates only the private ref refs/birdpi/deploy);
                           exit 0 = up to date, 10 = update available, 20 = blocked, 1 = error
   birdpi-update boot      before the app starts: check out the deploy commit;
-                          exit 0 = up to date/applied/resumed/skipped bad, 20 = blocked, 1 = error
+                          exit 0 = up to date/applied/resumed/skipped bad/unverified, 20 = blocked, 1 = error
   birdpi-update verify    after the app starts: health check; roll back a fresh, unhealthy update;
                           exit 0 = healthy, 30 = rolled back, 1 = unhealthy / rollback failed
   birdpi-update status    print the state file
+
+An update is only installed on top of a commit that passed verify (`last_good`), so a
+rollback always lands on a known-good release. The first boot after installing the
+updater only records that baseline; deploys apply from the next boot.
 """
 from __future__ import annotations
 
@@ -70,6 +74,10 @@ class Config:
     state_dir: Path = Path('/var/lib/birdpi-update')
     services: list[str] = field(default_factory=lambda: ['birdpi-tts', 'birdpi-voice'])
     health_url: str | None = 'http://127.0.0.1:8081/health'
+    speech_url: str | None = 'http://127.0.0.1:8081/health/speech?bird=polly'
+    # Relative to repo_dir; written by the voice service while it reads mic audio.
+    voice_heartbeat: str | None = f'{_STARTER}/data/voice.heartbeat'
+    voice_heartbeat_max_age: float = 15.0
     verify_timeout: float = 120.0
     settle_seconds: float = 20.0
     manual_paths: list[str] = field(default_factory=lambda: list(DEFAULT_MANUAL_PATHS))
@@ -89,6 +97,7 @@ class Config:
         self.fetch_timeout = float(self.fetch_timeout)
         self.verify_timeout = float(self.verify_timeout)
         self.settle_seconds = float(self.settle_seconds)
+        self.voice_heartbeat_max_age = float(self.voice_heartbeat_max_age)
         if not (self.remote_url.startswith('https://') or Path(self.remote_url).is_absolute()):
             raise ValueError(f'remote_url must be https:// or an absolute path: {self.remote_url!r}')
         if self.announce is not None and not (isinstance(self.announce.get('command'), list)
@@ -133,6 +142,13 @@ def _run(cmd: list[str], timeout: float, what: str, **kwargs) -> subprocess.Comp
         raise UpdateError(f'{what}: {e}') from e
 
 
+def _boot_id() -> str:
+    try:
+        return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except OSError:
+        return ''
+
+
 class Repo:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -143,9 +159,9 @@ class Repo:
             return ['runuser', '-u', self.cfg.run_as, '--', *cmd]
         return cmd
 
-    def git(self, *args: str, timeout: float = 15) -> str:
+    def git(self, *args: str, timeout: float = 15, input: str | None = None) -> str:
         cmd = self.as_app_user(['git', '-C', str(self.cfg.repo_dir), *args])
-        r = _run(cmd, timeout, f'git {args[0]}', env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        r = _run(cmd, timeout, f'git {args[0]}', env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, input=input)
         if r.returncode:
             raise UpdateError(f'git {args[0]} failed: {r.stderr.strip()}')
         return r.stdout
@@ -162,18 +178,65 @@ class Repo:
                  f'+refs/heads/{self.cfg.branch}:{REMOTE_REF}', timeout=self.cfg.fetch_timeout)
         return self.git('rev-parse', REMOTE_REF).strip()
 
-    def changed_files(self, old: str, new: str, added_only: bool = False) -> list[str]:
+    def changed_files(self, old: str, new: str) -> list[str]:
         if old == new:
             return []
-        args = ['diff', '--name-only', '-z', '--no-renames', old, new]
-        if added_only:
-            args.insert(4, '--diff-filter=A')
-        return [p for p in self.git(*args).split('\0') if p]
+        return [p for p in self.git('diff', '--name-only', '-z', '--no-renames', old, new).split('\0') if p]
 
-    def collisions(self, old: str, new: str) -> list[str]:
-        """Files `new` starts tracking that already exist untracked/ignored here (checkout would clobber them)."""
-        return [p for p in self.changed_files(old, new, added_only=True)
-                if os.path.lexists(self.cfg.repo_dir / p)]
+    def tree(self, rev: str) -> dict[str, tuple[str, str]]:
+        """path -> (mode, object id) for every file tracked in `rev`."""
+        entries = {}
+        for record in self.git('ls-tree', '-r', '-z', '--full-tree', rev, timeout=60).split('\0'):
+            if record:
+                meta, path = record.split('\t', 1)
+                mode, _, oid = meta.split(' ')
+                entries[path] = (mode, oid)
+        return entries
+
+    def _holds_blob(self, path: str, mode: str, oid: str) -> bool:
+        full = self.cfg.repo_dir / path
+        if mode == '120000':
+            return full.is_symlink() and self.git(
+                'hash-object', '--stdin', '--no-filters', input=os.readlink(full)).strip() == oid
+        return not full.is_symlink() and full.is_file() and self.git('hash-object', '--', path).strip() == oid
+
+    def _untracked_under(self, path: str, owned: set[str]) -> list[str]:
+        found = []
+        for dirpath, dirnames, filenames in os.walk(self.cfg.repo_dir / path):
+            for name in filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
+                rel = Path(dirpath, name).relative_to(self.cfg.repo_dir).as_posix()
+                if rel not in owned:
+                    found.append(rel)
+        return found
+
+    def collisions(self, target: str, owners: list[str]) -> list[str]:
+        """Local paths no owner tracks that a forced checkout of `target` would overwrite or delete.
+
+        Covers a file in the way of a new file, of a new directory, and a directory (with
+        untracked contents) in the way of a new file. A file that already holds exactly what
+        `target` wants (a checkout cut short by a power loss) is not a collision.
+        """
+        wanted = self.tree(target)
+        owned: set[str] = set()
+        for rev in dict.fromkeys(owners):
+            owned.update(self.tree(rev))
+        root = self.cfg.repo_dir
+        found: set[str] = set()
+        for path in sorted(wanted.keys() - owned):
+            mode, oid = wanted[path]
+            if mode == '160000':
+                continue
+            parts = path.split('/')
+            parents = ('/'.join(parts[:i]) for i in range(1, len(parts)))
+            blocked = next((p for p in parents if p not in owned and (
+                (root / p).is_symlink() or (os.path.lexists(root / p) and not (root / p).is_dir()))), None)
+            if blocked:
+                found.add(blocked)
+            elif (root / path).is_dir() and not (root / path).is_symlink():
+                found.update(self._untracked_under(path, owned))
+            elif os.path.lexists(root / path) and not self._holds_blob(path, mode, oid):
+                found.add(path)
+        return sorted(found)
 
     def checkout(self, sha: str) -> None:
         self.git('checkout', '--quiet', '--force', '--detach', sha, timeout=120)
@@ -270,17 +333,28 @@ class BootResult:
         return EXIT_BLOCKED if self.status == 'blocked' else EXIT_OK
 
 
-def _finish(state: State, repo: Repo, op: dict, prior: dict) -> list[str]:
-    """Complete an install/revert recorded in `op`; returns manual paths for an install."""
-    repo.checkout(op['target'])
-    if op['kind'] == 'revert':
-        state.update(op=None, current=op['target'], pending_verify=None)
-        return []
-    manual = [p for p in repo.changed_files(op['from'], op['target']) if _matches(p, repo.cfg.manual_paths)]
-    last_good = prior.get('last_good')
-    state.update(op=None, current=op['target'], pending_verify=op['target'], needs_manual=manual,
-                 rollback_to=last_good if last_good not in (None, op['target']) else op['from'])
-    return manual
+def _queued(st: dict, status: tuple[str, str, str] | None) -> list:
+    """The GitHub retry queue plus `status`; only the newest status per commit is kept."""
+    queue = [item for item in st.get('unposted') or [] if not status or item[0] != status[0]]
+    if status:
+        queue.append(list(status))
+    return queue[-UNPOSTED_LIMIT:]
+
+
+def _checkout_safely(repo: Repo, target: str, owners: list[str]) -> None:
+    collisions = repo.collisions(target, owners)
+    if collisions:
+        raise UpdateError(f'checkout of {target[:12]} would overwrite local files: {", ".join(collisions[:5])}')
+    repo.checkout(target)
+
+
+def _installed(state: State, repo: Repo, result: BootResult) -> BootResult:
+    """Record a finished install; the queued GitHub status is part of the same write."""
+    result.manual = [p for p in repo.changed_files(result.local, result.remote)
+                     if _matches(p, repo.cfg.manual_paths)]
+    state.update(op=None, current=result.remote, pending_verify=result.remote, needs_manual=result.manual,
+                 rollback_to=result.local, unposted=_queued(state.load(), github_status('boot', result)))
+    return result
 
 
 def boot(cfg: Config, state: State) -> BootResult:
@@ -290,22 +364,34 @@ def boot(cfg: Config, state: State) -> BootResult:
     op = st.get('op')
     if op:
         # A power cut interrupted a switch: finish exactly that one; fetch again next boot.
-        manual = _finish(state, repo, op, st)
-        return BootResult(f'resumed-{op["kind"]}', op['from'], op['target'], manual=manual)
+        _checkout_safely(repo, op['target'], [op['from'], repo.head()])
+        result = BootResult(f'resumed-{op["kind"]}', op['from'], op['target'])
+        if op['kind'] == 'revert':
+            # The op stays until verify has health-checked the restored release.
+            state.update(current=op['target'])
+            return result
+        return _installed(state, repo, result)
 
     found = check(cfg)
     if found.status != 'update-available':
-        return BootResult(found.status, found.local, found.remote, found.modified)
-    if found.remote == st.get('bad'):
-        return BootResult('skipped-bad', found.local, found.remote)
-    collisions = repo.collisions(found.local, found.remote)
-    if collisions:
-        return BootResult('blocked', found.local, found.remote, collisions=collisions)
-
-    op = {'kind': 'install', 'from': found.local, 'target': found.remote}
-    state.update(op=op)
-    manual = _finish(state, repo, op, st)
-    return BootResult('applied', found.local, found.remote, manual=manual)
+        result = BootResult(found.status, found.local, found.remote, found.modified)
+    elif found.remote == st.get('bad'):
+        result = BootResult('skipped-bad', found.local, found.remote)
+    elif found.local != st.get('last_good'):
+        # Rolling back must land on a verified release; never stack an update on an unverified one.
+        result = BootResult('unverified', found.local, found.remote)
+    else:
+        result = BootResult('blocked', found.local, found.remote,
+                            collisions=repo.collisions(found.remote, [found.local]))
+        if not result.collisions:
+            state.update(op={'kind': 'install', 'from': found.local, 'target': found.remote})
+            repo.checkout(found.remote)
+            result.status = 'applied'
+            return _installed(state, repo, result)
+    status = github_status('boot', result)
+    if status:
+        state.update(unposted=_queued(st, status))
+    return result
 
 
 class System:
@@ -320,13 +406,23 @@ class System:
         restarts = props.get('NRestarts', '0')
         return props.get('ActiveState', 'unknown'), int(restarts) if restarts.isdigit() else 0
 
-    def http_ok(self, url: str) -> bool:
+    def http_ok(self, url: str, timeout: float = 5.0) -> bool:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with opener.open(url, timeout=5) as resp:
+            with opener.open(url, timeout=timeout) as resp:
                 return resp.status == 200
         except (OSError, ValueError):
             return False
+
+    def heartbeat_age(self, path: Path) -> float | None:
+        """Seconds since the voice service last read mic audio during this boot, else None."""
+        try:
+            beat = json.loads(Path(path).read_text())
+            if beat['boot_id'] != _boot_id():
+                return None
+            return time.monotonic() - float(beat['monotonic'])
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
 
     def now(self) -> float:
         return time.monotonic()
@@ -362,6 +458,10 @@ def _probe(cfg: Config, system: System, baseline: dict[str, int] | None = None) 
             problems.append(f'{name} restarted while settling')
     if cfg.health_url and not system.http_ok(cfg.health_url):
         problems.append('TTS /health not OK')
+    if cfg.voice_heartbeat:
+        age = system.heartbeat_age(cfg.repo_dir / cfg.voice_heartbeat)
+        if age is None or age > cfg.voice_heartbeat_max_age:
+            problems.append('voice service is not hearing the mic')
     return problems, restarts
 
 
@@ -382,6 +482,9 @@ def verify(cfg: Config, system: System, poll_seconds: float = 2.0) -> VerifyResu
         problems, _ = _probe(cfg, system, baseline)
         if problems:
             return VerifyResult(False, problems)
+    # Once, at the end: a real synthesis with Polly's voice, not just a listening socket.
+    if cfg.speech_url and not system.http_ok(cfg.speech_url, timeout=60):
+        return VerifyResult(False, ['TTS cannot synthesize Polly speech'])
     return VerifyResult(True)
 
 
@@ -402,48 +505,83 @@ class VerifyReport:
 
 
 def verify_and_recover(cfg: Config, state: State, system: System) -> VerifyReport:
-    """Health-check HEAD; if it is a fresh, unhealthy update, return to the rollback commit."""
+    """Health-check HEAD; if it is a fresh, unhealthy update, return to the rollback commit.
+
+    Every terminal outcome is written together with its queued GitHub status.
+    """
     repo = Repo(cfg)
     head = repo.head()
     st = state.load()
+    op = st.get('op')
+    if op and op['kind'] == 'revert':
+        # A rollback was cut short; boot has redone the checkout, now check the fallback.
+        return _finish_revert(cfg, state, system, repo, op, VerifyReport('rolled-back', op['from'], head, True))
+    if op:
+        return VerifyReport('interrupted', head, head, error='an install is unfinished; boot retries it')
+
     fresh = st.get('pending_verify') == head
     report = VerifyReport('healthy', head, head, fresh, manual=(st.get('needs_manual') or []) if fresh else [])
     first = verify(cfg, system)
     if first.healthy:
-        state.update(pending_verify=None, last_good=head, current=head)
+        state.update(pending_verify=None, last_good=head, current=head,
+                     unposted=_queued(st, github_status('verify', report)))
         return report
 
     report.problems = first.problems
     target = st.get('rollback_to')
     if not fresh or not target or target in (head, st.get('bad')):
         report.status = 'unhealthy'
+        if fresh:
+            state.update(pending_verify=None, unposted=_queued(st, github_status('verify', report)))
         return report
 
-    # `bad` + the revert op are one write: a power cut from here on finishes the revert at boot.
-    state.update(op={'kind': 'revert', 'from': head, 'target': target}, bad=head, pending_verify=None)
+    # A forced checkout discards edits and untracked files in the way: check before touching anything.
+    blockers = repo.modified_tracked_files() or repo.collisions(target, [head])
+    if blockers:
+        report.status = 'rollback-failed'
+        report.error = f'local files block the rollback: {", ".join(blockers[:5])}'
+        state.update(pending_verify=None, bad=head, unposted=_queued(st, github_status('verify', report)))
+        return report
+
+    # `bad` + the revert op are one write: from here on, boot and verify finish the revert.
+    op = {'kind': 'revert', 'from': head, 'target': target}
+    state.update(op=op, bad=head, pending_verify=None)
+    report.status = 'rolled-back'
     try:
         system.stop(cfg.services)
         repo.checkout(target)
-        state.update(op=None, current=target)
+        state.update(current=target)
     except UpdateError as e:
         report.status, report.error = 'rollback-failed', str(e)
     try:
         system.start(cfg.services)
     except UpdateError as e:
         report.status, report.error = 'rollback-failed', '; '.join(filter(None, [report.error, str(e)]))
+    return _finish_revert(cfg, state, system, repo, op, report)
+
+
+def _finish_revert(cfg: Config, state: State, system: System, repo: Repo, op: dict,
+                   report: VerifyReport) -> VerifyReport:
+    """Health-check the restored release; the revert op is cleared only once that is known."""
     report.current = repo.head()
-    if report.status == 'rollback-failed' or report.current != target:
+    if report.current != op['target']:
         report.status = 'rollback-failed'
+        report.error = report.error or 'checkout did not reach the rollback commit'
+    if report.status == 'rollback-failed':
+        # The op stays: the next boot redoes the checkout and this check runs again.
+        state.update(unposted=_queued(state.load(), github_status('verify', report)))
         return report
 
     second = verify(cfg, system)
     report.problems += [f'after rollback: {p}' for p in second.problems]
     if second.healthy:
-        state.update(last_good=target)
-        report.status, report.rolled_back_to = 'rolled-back', target
+        report.status, report.rolled_back_to = 'rolled-back', op['target']
+        changes = {'last_good': op['target']}
     else:
         # `bad` stays set: retrying the same commit needs a new push, never an automatic flip-flop.
-        report.status = 'rollback-unhealthy'
+        report.status, changes = 'rollback-unhealthy', {}
+    state.update(op=None, current=op['target'], **changes,
+                 unposted=_queued(state.load(), github_status('verify', report)))
     return report
 
 
@@ -451,6 +589,7 @@ def verify_and_recover(cfg: Config, state: State, system: System) -> VerifyRepor
 _STATUS_TEXT = {
     ('boot', 'applied'): ('pending', 'Installed on Polly, checking health'),
     ('boot', 'resumed-install'): ('pending', 'Installed on Polly after a power cut, checking health'),
+    ('boot', 'unverified'): ('pending', 'Waiting: Polly must pass a health check, then reboot'),
     ('verify', 'rolled-back'): ('failure', 'Unhealthy on Polly; rolled back to the previous version'),
     ('verify', 'rollback-failed'): ('failure', 'Unhealthy on Polly; rollback failed, needs attention'),
     ('verify', 'rollback-unhealthy'): ('failure', 'Unhealthy on Polly; previous version unhealthy too'),
@@ -523,15 +662,11 @@ def announcement(command: str, result, last_boot: str | None) -> str | None:
 
 
 def notify(cfg: Config, state: State, command: str, result) -> list[str]:
-    """Best effort: GitHub commit status (queued and retried) + Polly's line. Returns warnings."""
+    """Best effort: post queued GitHub commit statuses + Polly's line. Returns warnings."""
     warnings = []
     queue = list(state.load().get('unposted') or [])
-    status = github_status(command, result)
-    if status:
-        queue.append(list(status))
-        state.update(unposted=queue[-UNPOSTED_LIMIT:])
     unposted = []
-    for item in queue[-UNPOSTED_LIMIT:]:
+    for item in queue:
         try:
             post_github_status(cfg, *item)
         except UpdateError as e:

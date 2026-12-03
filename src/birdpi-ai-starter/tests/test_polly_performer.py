@@ -180,6 +180,19 @@ class LmsPerformerTest(unittest.TestCase):
         self.assertTrue(servers[0].closed)
         self.assertEqual(log[-2:], [('beak', 'off'), ('body', 'off')])
 
+    def test_before_play_refusal_never_reaches_lms_and_releases_gpio(self):
+        log, clock = [], FakeClock()
+        lms = FakeLms(clock, 1.0)
+        perf, servers = make_lms(log, clock, lms)
+
+        def refuse():
+            raise RuntimeError('synced')
+        perf.sink.before_play = refuse
+        with self.assertRaisesRegex(RuntimeError, 'synced'):
+            perf.perform(b'RIFF', [[0.1, 0.3]], 1.0)
+        self.assertEqual((lms.calls, servers), ([], []))
+        self.assertEqual(log[-1], ('body', 'off'))
+
     def test_lms_never_starts_fails_and_not_played(self):
         log, clock = [], FakeClock()
         perf, servers = make_lms(log, clock, FakeLms(clock, 1.0, never_start=True), start_timeout_s=1.0)

@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
+## 0.15.1 - 2026-12-02
+Fixes from the re-audit of 0.15.0 (DEV-23). **0.15.0 should not be installed.**
+
+### Fixed
+- **Local files are protected on every checkout.** The collision check now also catches a local file or symlink in the way of a new directory, and untracked files inside a directory that becomes a file. It runs before installs, interrupted-install resumes, and rollbacks. A resume accepts files the interrupted checkout already wrote. A rollback refuses (`rollback-failed`, nothing touched) when tracked files were edited or local files are in the way.
+- **A rollback stays recorded until the restored release is health-checked.** The `revert` op is kept through stop, checkout, start, and the second health check. After a power cut, boot redoes the checkout, and verify checks the fallback and reports `rolled-back` or `rollback-unhealthy`.
+- **Updates only land on a verified release.** Boot installs only when the current commit is `last_good`, so the rollback target is always known-good. An install that was never verified is checked before anything newer (`unverified`, GitHub "pending"). The first boot after installing the updater only records the baseline.
+- **GitHub statuses can't be lost or go stale.** Each outcome is queued in the same write as the state change. The retry queue keeps only the newest status per commit, so an old "pending" can never be posted over the result.
+- **`say` rechecks Polly's sync group at the moment LMS is told to play**, not only before synthesis and waiting.
+
+### Added
+- Health check: the voice service writes `data/voice.heartbeat` (boot id + monotonic time) while it is reading mic audio; verify requires it to be under 15 s old. After the settle window, verify asks TTS for a real synthesis with Polly's voice (`GET /health/speech?bird=polly`, new; nothing is written or played).
+
+### Internal
+- 180 starter tests on macOS (1 skipped: needs numpy). Python 3.11 grammar check. **Not yet run on a Pi.**
+
 ## 0.15.0 - 2026-12-02
 Fixes from an independent audit of 0.14.0. **0.14.0 should not be installed.**
 

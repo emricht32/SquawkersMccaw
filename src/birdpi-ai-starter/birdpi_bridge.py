@@ -164,9 +164,14 @@ def play_say(cfg, db_path, text, tts_url, max_wait_s):
     others_playing=lambda: []
     if polly_id:
         client=make_client(cfg.get('lms',{}))
-        partners=client.sync_partners(polly_id)
-        if partners:
-            raise GateUnavailable(f'Polly player is synced with {partners}; refusing to speak')
+
+        def refuse_if_synced():
+            partners=client.sync_partners(polly_id)
+            if partners:
+                raise GateUnavailable(f'Polly player is synced with {partners}; refusing to speak')
+        refuse_if_synced()
+        # Synthesis and waiting take time; check again at the moment LMS is told to play.
+        sink.before_play=refuse_if_synced
         others_playing=lambda: [p for p in client.playing_players() if p!=polly_id]
     return say(text,db_path,tts_url,build_performer(cfg,sink),others_playing,max_wait_s)
 

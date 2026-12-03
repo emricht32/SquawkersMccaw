@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -167,7 +168,8 @@ class SayCliTest(unittest.TestCase):
             patcher = mock.patch.object(chirp_engine, target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        sink = mock.patch.object(birdpi_bridge, 'build_sink', return_value=(object(), 'polly-mac'))
+        self.sink = types.SimpleNamespace(before_play=None)
+        sink = mock.patch.object(birdpi_bridge, 'build_sink', return_value=(self.sink, 'polly-mac'))
         sink.start()
         self.addCleanup(sink.stop)
         self.perf = Performer()
@@ -198,6 +200,14 @@ class SayCliTest(unittest.TestCase):
         code, _, err = self.run_say(client)
         self.assertEqual((code, self.perf.calls), (2, 0))
         self.assertIn('synced', err)
+
+    def test_sync_is_rechecked_when_lms_is_told_to_play(self):
+        client = FakeLmsClient()
+        self.run_say(client)
+        self.sink.before_play()
+        client.partners = ['jose-mac']
+        with self.assertRaisesRegex(birdpi_bridge.GateUnavailable, 'synced'):
+            self.sink.before_play()
 
     def test_song_playing_exits_three_and_touches_no_player(self):
         client = FakeLmsClient(playing=['jose-mac', 'polly-mac'])

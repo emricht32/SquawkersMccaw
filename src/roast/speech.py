@@ -13,6 +13,23 @@ import numpy as np
 log = logging.getLogger("roast.speech")
 
 SAMPLE_RATE = 16000
+HEARTBEAT_S = 5.0
+
+
+def _boot_id() -> str:
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def write_heartbeat(path: str, now: float) -> None:
+    # boot id + monotonic clock: a stale file from the last boot can't look fresh after the clock jumps.
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"boot_id": _boot_id(), "monotonic": now}, f)
+    os.replace(tmp, path)
 
 
 class Listener(threading.Thread):
@@ -24,6 +41,7 @@ class Listener(threading.Thread):
         self.device = stt_cfg.get("device", "default")
         self.min_chars = int(stt_cfg.get("min_chars", 3))
         self.ignore = {w.lower() for w in stt_cfg.get("ignore_phrases", ["the", "huh", "uh", "um"])}
+        self.heartbeat = stt_cfg.get("heartbeat_file")
         self.events = events
         self._muted = threading.Event()
         self._reset = False
@@ -42,6 +60,7 @@ class Listener(threading.Thread):
         SetLogLevel(-1)
         rec = KaldiRecognizer(Model(self.model_path), SAMPLE_RATE)
         cmd = ["arecord", "-D", self.device, "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1", "-t", "raw", "-q"]
+        last_beat = float("-inf")
         while True:
             log.info("Starting mic capture: %s", " ".join(cmd))
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
@@ -50,6 +69,13 @@ class Listener(threading.Thread):
                     data = proc.stdout.read(4000)
                     if not data:
                         break
+                    now = time.monotonic()
+                    if self.heartbeat and now - last_beat >= HEARTBEAT_S:
+                        try:
+                            write_heartbeat(self.heartbeat, now)
+                            last_beat = now
+                        except OSError as e:
+                            log.warning("Heartbeat not written: %s", e)
                     if self._muted.is_set():
                         continue
                     if self._reset:
