@@ -17,15 +17,16 @@ New ideas go to **Inbox**, never into the active task.
 1. **DEV-24** — Optionally re-audit once more with the second model. v0.14.0 and v0.15.0 must not be installed.
 2. **Setup session** (off VPN, Pi 5) — checklist below. Last SSH.
 
-**Setup-session checklist (last SSH, Pi 5).** `<A>` = the `v0.15.1` commit.
+**Setup-session checklist (last SSH, Pi 5).** `<A>` = the `v0.15.2` commit. If anything goes wrong: `sudo systemctl disable birdpi-update birdpi-update-verify`, `git checkout --detach <SHA from step 1>`, restart `birdpi-tts birdpi-voice`.
 1. DEV-01/02: `systemctl status birdpi-tts birdpi-voice lyrionmusicserver`; in the repo: `git status` (must be clean), `git rev-parse HEAD` + branch (write down = manual fallback). `ls config/*.local.json data/` (local state the updater will protect).
-2. On the Pi: `git fetch https://github.com/emricht32/SquawkersMccaw v0.15.1 && git checkout --detach FETCH_HEAD` (= `<A>`), then `sudo systemctl restart birdpi-tts birdpi-voice`.
-3. From the Mac: `git push https://github.com/emricht32/SquawkersMccaw.git 'v0.15.1^{commit}:refs/heads/deploy/polly'` (deploy branch = what the Pi now runs).
+2. On the Pi: `git fetch https://github.com/emricht32/SquawkersMccaw v0.15.2 && git checkout --detach FETCH_HEAD` (= `<A>`), then `sudo systemctl restart birdpi-tts birdpi-voice`.
+3. From the Mac: `git push https://github.com/emricht32/SquawkersMccaw.git 'v0.15.2^{commit}:refs/heads/deploy/polly'` (deploy branch = what the Pi now runs).
 4. DEV-03: `git ls-remote https://github.com/emricht32/SquawkersMccaw deploy/polly` on the Pi.
 5. `sudo ./src/birdpi-ai-starter/install_updater.sh --user $USER`.
 6. `sudo birdpi-update check` → expect `status=up-to-date`. Check LMS sync format once: `curl -s -d '{"id":1,"method":"slim.request","params":["<polly mac>",["sync","?"]]}' localhost:9000/jsonrpc.js` → expect `"_sync":"-"`. Check the new health signals: `curl -s 'localhost:8081/health/speech?bird=polly'` → `"ok": true`; `cat src/birdpi-ai-starter/data/voice.heartbeat` twice, 10 s apart → `monotonic` grows.
-7. DEV-11: `sudo reboot`; after ~3 min `sudo birdpi-update status` (expect `last_good` = `<A>`; the first boot only records this baseline), `journalctl -u birdpi-update -u birdpi-update-verify -b`. Then push a harmless commit to `deploy/polly`, reboot, expect "Update installed."
-8. DEV-13 (don't give up SSH until these pass on the real Pi): reboot with network unplugged (current release boots; note how long `network-online` waits); push a deliberately broken commit (e.g. `birdpi-voice` exits at start), reboot, confirm `git rev-parse HEAD` = previous SHA, both services running, Polly says the rollback line (or `notify_warning` in `birdpi-update status`).
+7. Record the baseline now (saves the baseline-only reboot): `sudo birdpi-update verify` → expect `status=healthy` (~30 s); `sudo birdpi-update status` → `last_good` = `<A>`. If unhealthy, the printed `problems=` lines say what to fix before going on.
+8. DEV-11: `sudo reboot`; after ~3 min `sudo birdpi-update status` (`last_boot=up-to-date`, `last_good` = `<A>`), `journalctl -u birdpi-update -u birdpi-update-verify -b`. Then push a harmless commit to `deploy/polly`, reboot, expect "Update installed."
+9. DEV-13 (don't give up SSH until these pass on the real Pi): reboot with network unplugged (current release boots; note how long `network-online` waits); push a deliberately broken commit (e.g. `birdpi-voice` exits at start), reboot, confirm `git rev-parse HEAD` = previous SHA, both services running, Polly says the rollback line (or `notify_warning` in `birdpi-update status`). Then push a fixed commit (the broken SHA stays skipped) and leave `deploy/polly` on a good commit.
 
 ### Audit triage (DEV-17, 2026-12-02) — all fixed in v0.15.0 (DEV-19..22); v0.14.0 must not be installed
 | Finding | Verdict | Ticket |

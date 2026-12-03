@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
-## Unreleased
+## 0.15.2 - 2026-12-02
 ### Removed
 - **GitHub commit statuses.** The updater no longer posts ✅/❌ to GitHub, so no bird needs a token and the same setup works for any number of birds. Removed: the `github_*` / `status_context` config keys (old configs still load; the keys are ignored), the retry queue (`unposted`), and `install_updater.sh --github-token-file`. Polly's spoken line is the result signal; details stay in `birdpi-update status` and journald.
 
