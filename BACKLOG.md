@@ -11,11 +11,14 @@ New ideas go to **Inbox**, never into the active task.
 ## Board
 
 ### In Progress
-- _(none)_
+- **Setup session** (Pi 5 "Polly", ssh polly@10.0.0.39) — checklist below. Status 2026-12-03:
+  - Done: updater installed, baseline `6dc8a18` healthy, headless reboot OK (Wi-Fi was fine; IP changed .40 → .39, add a DHCP reservation). **First real update: v0.16.0 installed at boot** (HEAD `042082c`).
+  - Audio: solo Polly uses no LMS. Mic `plughw:CARD=Device,DEV=0` (C-Media, USB port 1), speaker `plughw:CARD=Device_1,DEV=0` (SSS, USB port 2); names stayed the same after a reboot. `say` heard on the speaker. Adult/roast mode ON (operator decision).
+  - Found + fixed: tracked `friends/self/profile.json` edited on the Pi blocked updates → untracked in v0.16.0. Health check doesn't play sound, so a silent Polly still passes (see Inbox).
+  - Next: harmless commit → reboot → hear "Update installed." (step 8), then step 9.
 
 ### Ready (max 3)
 1. **DEV-24** — Optionally re-audit once more with the second model. v0.14.0 and v0.15.0 must not be installed.
-2. **Setup session** (off VPN, Pi 5) — checklist below. Last SSH.
 
 **Setup-session checklist (last SSH, Pi 5).** `<A>` = the `v0.15.2` commit. If anything goes wrong: `sudo systemctl disable birdpi-update birdpi-update-verify`, `git checkout --detach <SHA from step 1>`, restart `birdpi-tts birdpi-voice`.
 1. DEV-01/02: `systemctl status birdpi-tts birdpi-voice lyrionmusicserver`; in the repo: `git status` (must be clean), `git rev-parse HEAD` + branch (write down = manual fallback). `ls config/*.local.json data/` (local state the updater will protect).
@@ -54,13 +57,7 @@ New ideas go to **Inbox**, never into the active task.
 | Medium: health didn't prove speech or listening | Mic heartbeat + synthesis self-test |
 
 ### Blocked
-- **Setup session (in progress, 2026-12-02):** LMS installed via `pi5_setup.sh` (Polly = Debian 13 trixie, Python 3.13), bridge status OK. Blockers before checklist step 7:
-  - Wi-Fi does not come back after a headless reboot. Not caused by the updater, which changes no network config. 2026-12-03: the keyring theory is ruled out: profile `Rnsarra` is system-wide (no permissions, psk-flags 0, autoconnect yes). **Resolved 2026-12-03:** headless reboot OK; Polly's IP had changed 10.0.0.40 → 10.0.0.39. Add a DHCP reservation on the router.
-  - Mic: ALSA `default` is playback-only (`capture slave is not defined`) → set `--mic plughw:CARD=…,DEV=0`; don't change the ALSA default (Polly's speech plays through it).
-  - Solo Polly doesn't need LMS (no songs, no queue gate). `pi5_setup.sh --birds 1` now uses direct ALSA (`audio.output: aplay`) and disables the leftover Polly player; LMS can be disabled.
-  - 2026-12-03: mic works (`plughw:CARD=Device,DEV=0`, STT OK). Speaker failed: ALSA default = HDMI (error 524); USB speaker is card `Device_1` → `--speaker plughw:CARD=Device_1,DEV=0`. Risk: the two USB audio devices' card names (`Device`/`Device_1`) may swap between reboots; check after a reboot, and pin them with a udev rule if they do.
-  - 2026-12-03: operator decision: adult/roast mode ON for Polly (`--adult-mode`).
-  - 2026-12-03: checklist steps 5–7 done on Polly: updater installed, `verify` healthy, `last_good` = `6dc8a18`; headless reboot gave `last_boot=up-to-date` + healthy. Problems found: (a) 6dc8a18 has no speaker setting, so Polly is silent (the health check doesn't play sound); (b) tracked `friends/self/profile.json` edited on the Pi blocks updates → untracked in v0.16.0. Next: step 8 = deploy v0.16.0 (back up and restore profile.json on the Pi first).
+- _(none)_
 
 ### Awaiting Hardware Test
 - _(none)_
@@ -100,6 +97,7 @@ New ideas go to **Inbox**, never into the active task.
 ## Inbox (unsorted ideas)
 - Pull TST-10 forward: → next after the audit fixes.
 - If Polly can't speak (TTS down), there is no remote signal; the result is only in `birdpi-update status` / journald. A per-bird signal that scales (e.g. LED pattern) could come later.
+- Health check can't tell that Polly is silent (wrong/missing speaker passed as healthy on 2026-12-03). Possible check: `aplay` on the configured device opens it OK (no sound needed).
 - Later: make deps/catalog/music updates reversible (per-release venv, transactional catalog) so they can move back from "manual" to automatic.
 - Pre-deploy check on the Mac: run unit tests before `git push origin HEAD:deploy/polly` (git alias or a tiny script; only if it's actually forgotten).
 - Voice admin later reuses the updater: "Polly, what version are you?" / "check for updates" → existing `voice_intents` → `systemctl start birdpi-update`.
