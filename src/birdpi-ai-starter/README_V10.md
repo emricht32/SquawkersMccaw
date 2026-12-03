@@ -17,6 +17,21 @@
 
 Configure `config/birdpi_topology.json`: `bird_count` = `1`, `4`, or `5`. Explicit configuration is intentional. Do not switch roles just because a Wi-Fi node temporarily disconnects. Changing count requires deliberate reconfiguration.
 
+## Mic and speaker (Pi 5, solo Polly)
+
+The mic and speaker are **not auto-detected**. `pi5_setup.sh` saves fixed ALSA device names in `config/birdpi_topology.local.json`, and Polly uses exactly those:
+
+| Setting | Setup flag | Used by |
+|--|--|--|
+| `voice.mic_device` | `--mic plughw:CARD=<name>,DEV=0` | `birdpi-voice` (`arecord`) |
+| `audio.aplay_device` | `--speaker plughw:CARD=<name>,DEV=0` | Polly's speech (`aplay`) |
+
+Find the names with `arecord -l` (mic) and `aplay -l` (speaker), and test them with `arecord -D <dev> -d 3 /tmp/t.wav` and `aplay -D <dev> /usr/share/sounds/alsa/Front_Center.wav`. Leave a flag out and that device falls back to ALSA `default`. On a Pi 5, `default` plays to HDMI (`audio open error: Unknown error 524` with no HDMI audio) and may not be able to record (`capture slave is not defined`).
+
+Re-run `pi5_setup.sh` with new `--mic`/`--speaker` values when:
+- you plug in a different mic or speaker, or
+- the card names change. Two generic USB audio devices are named `Device` and `Device_1` in the order Linux finds them, so the names can swap after a reboot. Compare `cat /proc/asound/cards` before and after a reboot.
+
 ## Quick run
 
 ```sh

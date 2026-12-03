@@ -101,6 +101,7 @@ New ideas go to **Inbox**, never into the active task.
 - Later: make deps/catalog/music updates reversible (per-release venv, transactional catalog) so they can move back from "manual" to automatic.
 - Pre-deploy check on the Mac: run unit tests before `git push origin HEAD:deploy/polly` (git alias or a tiny script; only if it's actually forgotten).
 - Voice admin later reuses the updater: "Polly, what version are you?" / "check for updates" → existing `voice_intents` → `systemctl start birdpi-update`.
+- Auto-detect mic/speaker: `auto` setting resolved at service start / each `say` (first USB capture card from `arecord -l`, first non-HDMI USB playback card from `aplay -l`), default for `--birds 1`. Fixes the card-name swap after reboot and new hardware without re-running setup. Offered 2026-12-03, not started.
 - Updater for the pCP Zeros (same `deploy/*` branch idea, `bootlocal.sh` + cron, check git is available on pCP).
 - Considered and rejected for now: self-hosted GitHub Actions runner on the Pi (GitHub advises against self-hosted runners on public repos; heavier), Tailscale/tunnels (may conflict with corporate VPN policy).
 
