@@ -55,10 +55,12 @@ New ideas go to **Inbox**, never into the active task.
 
 ### Blocked
 - **Setup session (in progress, 2026-12-02):** LMS installed via `pi5_setup.sh` (Polly = Debian 13 trixie, Python 3.13), bridge status OK. Blockers before checklist step 7:
-  - Wi-Fi does not come back after a headless reboot (likely a per-user NetworkManager connection whose password is in the desktop keyring). Fix with `nmcli` (system-wide, autoconnect), add a DHCP reservation, and prove an SSH-able reboot with no login before leaving the field. Not caused by the updater, which changes no network config.
+  - Wi-Fi does not come back after a headless reboot. Not caused by the updater, which changes no network config. 2026-12-03: the keyring theory is ruled out: profile `Rnsarra` is system-wide (no permissions, psk-flags 0, autoconnect yes). **Resolved 2026-12-03:** headless reboot OK; Polly's IP had changed 10.0.0.40 → 10.0.0.39. Add a DHCP reservation on the router.
   - Mic: ALSA `default` is playback-only (`capture slave is not defined`) → set `--mic plughw:CARD=…,DEV=0`; don't change the ALSA default (Polly's speech plays through it).
   - Solo Polly doesn't need LMS (no songs, no queue gate). `pi5_setup.sh --birds 1` now uses direct ALSA (`audio.output: aplay`) and disables the leftover Polly player; LMS can be disabled.
   - 2026-12-03: mic works (`plughw:CARD=Device,DEV=0`, STT OK). Speaker failed: ALSA default = HDMI (error 524); USB speaker is card `Device_1` → `--speaker plughw:CARD=Device_1,DEV=0`. Risk: the two USB audio devices' card names (`Device`/`Device_1`) may swap between reboots; check after a reboot, and pin them with a udev rule if they do.
+  - 2026-12-03: operator decision: adult/roast mode ON for Polly (`--adult-mode`).
+  - 2026-12-03: checklist steps 5–7 done on Polly: updater installed, `verify` healthy, `last_good` = `6dc8a18`; headless reboot gave `last_boot=up-to-date` + healthy. Problems found: (a) 6dc8a18 has no speaker setting, so Polly is silent (the health check doesn't play sound); (b) tracked `friends/self/profile.json` edited on the Pi blocks updates → untracked in v0.16.0. Next: step 8 = deploy v0.16.0 (back up and restore profile.json on the Pi first).
 
 ### Awaiting Hardware Test
 - _(none)_

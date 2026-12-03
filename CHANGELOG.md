@@ -2,8 +2,9 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
-## Unreleased
+## 0.16.0 - 2026-12-03
 ### Changed
+- **`friends/self/profile.json` is no longer tracked** (it was already in `.gitignore`). The template is now `friends/self/profile.example.json`. A local edit to the tracked file blocked every Polly update.
 - **Solo Polly no longer needs a music server.** `pi5_setup.sh --birds 1` skips LMS, the music sync and the `birdpi-squeezelite-polly` player, and sets `audio.output` to `aplay`, so Polly speaks directly through ALSA as before. On a re-run it disables a leftover Polly player and suggests disabling LMS. `--lms-deb` is only needed for `--birds 5`. Re-runs now restart `birdpi-voice` so `--mic` and audio changes take effect.
 
 ### Added
