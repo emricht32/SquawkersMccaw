@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# BirdPi Pi 5 setup: LMS server + Polly's Squeezelite player + Piper + voice triggers.
+# BirdPi Pi 5 setup: Piper + voice triggers; with 5 birds also LMS + Polly's Squeezelite player.
 #
-#   ./pi5_setup.sh --birds 1 --lms-deb ~/lyrionmusicserver_9.1.1_arm.deb --adult-mode
-#   ./pi5_setup.sh --birds 5 --set-hostname        # after José's Zero is renamed birdpi-jose
+#   ./pi5_setup.sh --birds 1 --adult-mode          # solo Polly: speaks straight to ALSA, no LMS
+#   ./pi5_setup.sh --birds 5 --lms-deb ~/lyrionmusicserver_9.1.1_arm.deb --set-hostname
 #
 # Safe to re-run: it only installs what is missing and re-syncs music + config.
 set -euo pipefail
@@ -26,6 +26,7 @@ usage() {
 Options:
   --birds 1|5            Installed physical birds (4 is not supported by this script yet)
   --lms-deb PATH         Lyrion Music Server .deb (Raspberry Pi) from https://lyrion.org/getting-started/
+                         (5 birds only; ignored for --birds 1)
   --set-hostname         Rename this Pi to birdpi-main so the Zeros find LMS here
   --adult-mode           Allow Polly's adult roasts (operator decision)
   --no-adult-mode        Disable Polly's adult roasts
@@ -59,35 +60,46 @@ fi
 if [[ "$BIRDS" == "5" && -z "$SONG_PLAYER" ]]; then
     SONG_PLAYER="birdpi-jose"
 fi
+USE_LMS=0
+AUDIO_OUTPUT=aplay
+if [[ "$BIRDS" == "5" ]]; then
+    USE_LMS=1
+    AUDIO_OUTPUT=lms
+fi
 
 echo "== apt packages"
 sudo apt-get update
-sudo apt-get install -y squeezelite alsa-utils python3-venv python3-pip python3-gpiozero python3-lgpio \
-    python3-numpy libsndfile1 curl unzip rsync
-
-echo "== Lyrion Music Server"
-LMS_SERVICE=""
-for svc in lyrionmusicserver logitechmediaserver; do
-    if systemctl list-unit-files "${svc}.service" --no-legend 2>/dev/null | grep -q "$svc"; then
-        LMS_SERVICE="$svc"
-    fi
-done
-if [[ -z "$LMS_SERVICE" ]]; then
-    if [[ -z "$LMS_DEB" ]]; then
-        echo "ERROR: LMS is not installed. Download the Raspberry Pi .deb from" >&2
-        echo "       https://lyrion.org/getting-started/ and re-run with --lms-deb PATH" >&2
-        exit 1
-    fi
-    sudo apt-get install -y "$(realpath "$LMS_DEB")"
-    LMS_SERVICE="lyrionmusicserver"
+APT_PKGS=(alsa-utils python3-venv python3-pip python3-gpiozero python3-lgpio python3-numpy libsndfile1 curl unzip rsync)
+if [[ "$USE_LMS" == "1" ]]; then
+    APT_PKGS+=(squeezelite)
 fi
-sudo systemctl enable --now "$LMS_SERVICE"
+sudo apt-get install -y "${APT_PKGS[@]}"
 
-echo "== music library -> $MUSIC_DIR (LMS cannot read files inside a private home directory)"
-sudo mkdir -p "$MUSIC_DIR"
-sudo rsync -a --delete --include='*/' --include='*.mp3' --include='*.flac' --include='*.wav' \
-    --include='*.m4a' --exclude='*' "$REPO_DIR/music/" "$MUSIC_DIR/"
-sudo chmod -R a+rX "$(dirname "$MUSIC_DIR")"
+LMS_SERVICE=""
+if [[ "$USE_LMS" == "1" ]]; then
+    echo "== Lyrion Music Server"
+    for svc in lyrionmusicserver logitechmediaserver; do
+        if systemctl list-unit-files "${svc}.service" --no-legend 2>/dev/null | grep -q "$svc"; then
+            LMS_SERVICE="$svc"
+        fi
+    done
+    if [[ -z "$LMS_SERVICE" ]]; then
+        if [[ -z "$LMS_DEB" ]]; then
+            echo "ERROR: LMS is not installed. Download the Raspberry Pi .deb from" >&2
+            echo "       https://lyrion.org/getting-started/ and re-run with --lms-deb PATH" >&2
+            exit 1
+        fi
+        sudo apt-get install -y "$(realpath "$LMS_DEB")"
+        LMS_SERVICE="lyrionmusicserver"
+    fi
+    sudo systemctl enable --now "$LMS_SERVICE"
+
+    echo "== music library -> $MUSIC_DIR (LMS cannot read files inside a private home directory)"
+    sudo mkdir -p "$MUSIC_DIR"
+    sudo rsync -a --delete --include='*/' --include='*.mp3' --include='*.flac' --include='*.wav' \
+        --include='*.m4a' --exclude='*' "$REPO_DIR/music/" "$MUSIC_DIR/"
+    sudo chmod -R a+rX "$(dirname "$MUSIC_DIR")"
+fi
 
 echo "== Python venv, Piper voices, Vosk"
 if [[ ! -x .venv/bin/python ]]; then
@@ -108,7 +120,7 @@ mkdir -p data
 .venv/bin/python chirp_engine.py import libraries/birdpi_comedy_library.json
 
 echo "== per-device config -> config/birdpi_topology.local.json"
-BIRDS="$BIRDS" ADULT_MODE="$ADULT_MODE" SONG_PLAYER="$SONG_PLAYER" MIC_DEVICE="$MIC_DEVICE" \
+BIRDS="$BIRDS" ADULT_MODE="$ADULT_MODE" SONG_PLAYER="$SONG_PLAYER" MIC_DEVICE="$MIC_DEVICE" AUDIO_OUTPUT="$AUDIO_OUTPUT" \
 .venv/bin/python - <<'EOF'
 import json, os
 from pathlib import Path
@@ -116,7 +128,7 @@ local = Path('config/birdpi_topology.local.json')
 cfg = json.loads((local if local.exists() else Path('config/birdpi_topology.json')).read_text())
 cfg['bird_count'] = int(os.environ['BIRDS'])
 cfg.setdefault('lms', {})['host'] = 'localhost'
-cfg.setdefault('audio', {})['output'] = 'lms'
+cfg.setdefault('audio', {})['output'] = os.environ['AUDIO_OUTPUT']
 if os.environ['SONG_PLAYER']:
     cfg['lms']['song_player'] = os.environ['SONG_PLAYER']
 if os.environ['ADULT_MODE']:
@@ -124,19 +136,24 @@ if os.environ['ADULT_MODE']:
 if os.environ['MIC_DEVICE']:
     cfg.setdefault('voice', {})['mic_device'] = os.environ['MIC_DEVICE']
 local.write_text(json.dumps(cfg, indent=2) + '\n')
-print(json.dumps({k: cfg.get(k) for k in ('bird_count', 'lms', 'voice')}, indent=2))
+print(json.dumps({k: cfg.get(k) for k in ('bird_count', 'audio', 'lms', 'voice')}, indent=2))
 EOF
-
-echo "== Squeezelite player birdpi-polly"
-# Stable locally-administered MAC so LMS always sees the same Polly player.
-POLLY_MAC="02:$(sha256sum /etc/machine-id | cut -c1-10 | sed 's/../&:/g; s/:$//')"
-sudo systemctl disable --now squeezelite.service 2>/dev/null || true
 
 write_unit() {
     sudo tee "/etc/systemd/system/$1.service" >/dev/null
 }
 
-write_unit birdpi-squeezelite-polly <<EOF
+VOICE_AFTER="birdpi-tts.service sound.target"
+VOICE_WANTS="birdpi-tts.service"
+if [[ "$USE_LMS" == "1" ]]; then
+    echo "== Squeezelite player birdpi-polly"
+    # Stable locally-administered MAC so LMS always sees the same Polly player.
+    POLLY_MAC="02:$(sha256sum /etc/machine-id | cut -c1-10 | sed 's/../&:/g; s/:$//')"
+    sudo systemctl disable --now squeezelite.service 2>/dev/null || true
+    VOICE_AFTER="$VOICE_AFTER birdpi-squeezelite-polly.service ${LMS_SERVICE}.service"
+    VOICE_WANTS="$VOICE_WANTS birdpi-squeezelite-polly.service"
+
+    write_unit birdpi-squeezelite-polly <<EOF
 [Unit]
 Description=BirdPi Polly Squeezelite player
 After=network-online.target sound.target ${LMS_SERVICE}.service
@@ -152,6 +169,13 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+else
+    # Polly plays through ALSA directly; a leftover player from an LMS setup would hold the device.
+    if systemctl list-unit-files birdpi-squeezelite-polly.service --no-legend 2>/dev/null | grep -q birdpi-squeezelite-polly; then
+        echo "== solo Polly: disabling leftover birdpi-squeezelite-polly"
+        sudo systemctl disable --now birdpi-squeezelite-polly
+    fi
+fi
 
 write_unit birdpi-tts <<EOF
 [Unit]
@@ -172,8 +196,8 @@ EOF
 write_unit birdpi-voice <<EOF
 [Unit]
 Description=BirdPi voice triggers (Polly roasts, José songs)
-After=birdpi-tts.service birdpi-squeezelite-polly.service ${LMS_SERVICE}.service sound.target
-Wants=birdpi-tts.service birdpi-squeezelite-polly.service
+After=$VOICE_AFTER
+Wants=$VOICE_WANTS
 
 [Service]
 User=$RUN_USER
@@ -188,7 +212,13 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now birdpi-squeezelite-polly birdpi-tts birdpi-voice
+if [[ "$USE_LMS" == "1" ]]; then
+    sudo systemctl enable --now birdpi-squeezelite-polly
+fi
+sudo systemctl enable --now birdpi-tts
+# Restart so a changed unit or config (e.g. audio output, --mic) takes effect on re-runs.
+sudo systemctl enable birdpi-voice
+sudo systemctl restart birdpi-voice
 
 if [[ "$SET_HOSTNAME" == "1" ]]; then
     echo "== hostname -> birdpi-main"
@@ -197,6 +227,18 @@ if [[ "$SET_HOSTNAME" == "1" ]]; then
     echo "Hostname changed: reboot so mDNS announces birdpi-main.local"
 fi
 
+if [[ "$USE_LMS" == "0" ]]; then
+    cat <<EOF
+
+Done (solo Polly, direct ALSA audio). Next:
+  1. Check config:              .venv/bin/python birdpi_bridge.py status
+  2. Hear Polly:                .venv/bin/python birdpi_bridge.py say --text "Testing"
+  3. Watch voice triggers:      journalctl -u birdpi-voice -f
+EOF
+    if systemctl is-enabled lyrionmusicserver.service >/dev/null 2>&1; then
+        echo "  Solo Polly does not use LMS; to stop it: sudo systemctl disable --now lyrionmusicserver"
+    fi
+else
 cat <<EOF
 
 Done. Remaining one-time steps:
@@ -205,6 +247,7 @@ Done. Remaining one-time steps:
   2. Check Polly's player registered:  .venv/bin/python birdpi_bridge.py status
   3. Watch voice triggers:             journalctl -u birdpi-voice -f
 EOF
+fi
 if [[ "$BIRDS" == "5" ]]; then
     cat <<EOF
   4. 5 birds: point every Zero's Squeezelite "LMS IP" (pCP Squeezelite Settings) at this Pi,

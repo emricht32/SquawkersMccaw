@@ -166,12 +166,11 @@ macOS gotcha: corporate HTTP proxy env vars intercept 127.0.0.1; tests use `Prox
 ### Phase 1 — Polly by voice on Pi 5 (1 bird)
 ```bash
 cd ~/SquawkersMccaw/src/birdpi-ai-starter
-./pi5_setup.sh --birds 1 --lms-deb ~/lyrionmusicserver_<ver>_arm64.deb --adult-mode [--mic <ALSA dev>]
-# LMS web UI :9000 → Settings → Basic → Media Folders: /srv/birdpi/music → Rescan
-.venv/bin/python birdpi_bridge.py status
+./pi5_setup.sh --birds 1 --adult-mode [--mic <ALSA capture dev, e.g. plughw:CARD=X,DEV=0>]
+.venv/bin/python birdpi_bridge.py say --text "Testing"   # Polly talks via ALSA + beak
 journalctl -u birdpi-voice -f      # say "Hey Polly, roast me"
 ```
-`pi5_setup.sh` does: apt (squeezelite, alsa-utils, python3-gpiozero, python3-lgpio, numpy…), installs LMS from the provided .deb (download from lyrion.org/getting-started → Raspberry Pi), rsyncs `music/` to `/srv/birdpi/music` (LMS runs as its own user and can't read `~`), creates/updates `.venv` (system site packages enabled for gpiozero/lgpio), pip `piper-tts[alignment]` + `vosk`, Polly voice, Vosk model into `models/`, imports the comedy library, writes `config/birdpi_topology.local.json`, and installs systemd units `birdpi-squeezelite-polly`, `birdpi-tts`, `birdpi-voice`.
+`pi5_setup.sh --birds 1` does: apt (alsa-utils, python3-gpiozero, python3-lgpio, numpy…), creates/updates `.venv` (system site packages enabled for gpiozero/lgpio), pip `piper-tts[alignment]` + `vosk`, Polly voice, Vosk model into `models/`, imports the comedy library, writes `config/birdpi_topology.local.json` with `audio.output: "aplay"`, and installs systemd units `birdpi-tts`, `birdpi-voice`. Solo Polly needs no LMS (no songs, no queue gate). `--birds 5` additionally installs LMS from `--lms-deb` (lyrion.org/getting-started → Raspberry Pi), rsyncs `music/` to `/srv/birdpi/music` (LMS runs as its own user and can't read `~`; then LMS web UI :9000 → Media Folders → Rescan), sets `audio.output: "lms"`, and adds the `birdpi-squeezelite-polly` unit.
 
 ### Phase 2 — 5 birds (Pi 5 + 4 Zeros)
 1. José's current main Zero (pCP): hostname → `birdpi-jose`, player name → `birdpi-jose`, **disable LMS**, Squeezelite LMS IP → Pi 5.
