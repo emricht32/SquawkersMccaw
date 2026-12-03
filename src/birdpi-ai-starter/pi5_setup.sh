@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # BirdPi Pi 5 setup: LMS server + Polly's Squeezelite player + Piper + voice triggers.
 #
-#   ./pi5_setup.sh --birds 1 --lms-deb ~/Downloads/lyrionmusicserver_9.1.1_arm64.deb --adult-mode
+#   ./pi5_setup.sh --birds 1 --lms-deb ~/lyrionmusicserver_9.1.1_arm.deb --adult-mode
 #   ./pi5_setup.sh --birds 5 --set-hostname        # after José's Zero is renamed birdpi-jose
 #
 # Safe to re-run: it only installs what is missing and re-syncs music + config.
