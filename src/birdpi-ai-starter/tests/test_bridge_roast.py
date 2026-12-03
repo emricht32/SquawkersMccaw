@@ -229,6 +229,12 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(RoutingError):
             birdpi_bridge.load_config(f.name)
 
+    def test_aplay_sink_uses_configured_device(self):
+        sink, player_id = birdpi_bridge.build_sink({'audio': {'output': 'aplay', 'aplay_device': 'plughw:CARD=Device_1,DEV=0'}})
+        self.assertIsNone(player_id)
+        self.assertEqual(sink.device, 'plughw:CARD=Device_1,DEV=0')
+        self.assertIsNone(birdpi_bridge.build_sink({'audio': {'output': 'aplay'}})[0].device)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -166,7 +166,7 @@ macOS gotcha: corporate HTTP proxy env vars intercept 127.0.0.1; tests use `Prox
 ### Phase 1 — Polly by voice on Pi 5 (1 bird)
 ```bash
 cd ~/SquawkersMccaw/src/birdpi-ai-starter
-./pi5_setup.sh --birds 1 --adult-mode [--mic <ALSA capture dev, e.g. plughw:CARD=X,DEV=0>]
+./pi5_setup.sh --birds 1 --adult-mode [--mic <ALSA capture dev, e.g. plughw:CARD=X,DEV=0>] [--speaker <ALSA playback dev; Pi 5 default is HDMI>]
 .venv/bin/python birdpi_bridge.py say --text "Testing"   # Polly talks via ALSA + beak
 journalctl -u birdpi-voice -f      # say "Hey Polly, roast me"
 ```

@@ -17,6 +17,7 @@ SET_HOSTNAME=0
 ADULT_MODE=""
 SONG_PLAYER=""
 MIC_DEVICE=""
+SPEAKER_DEVICE=""
 MUSIC_DIR="/srv/birdpi/music"
 VOSK_MODEL="vosk-model-small-en-us-0.15"
 
@@ -32,6 +33,8 @@ Options:
   --no-adult-mode        Disable Polly's adult roasts
   --song-player NAME     LMS player José sings on (default birdpi-jose for 5 birds)
   --mic DEVICE           ALSA capture device for voice (default: ALSA default)
+  --speaker DEVICE       ALSA playback device for Polly with --birds 1, e.g. plughw:CARD=X,DEV=0
+                         (default: ALSA default, which is HDMI on a Pi 5)
 EOF
 }
 
@@ -44,6 +47,7 @@ while [[ $# -gt 0 ]]; do
         --no-adult-mode) ADULT_MODE=false; shift ;;
         --song-player) SONG_PLAYER="$2"; shift 2 ;;
         --mic) MIC_DEVICE="$2"; shift 2 ;;
+        --speaker) SPEAKER_DEVICE="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
     esac
@@ -121,7 +125,7 @@ mkdir -p data
 
 echo "== per-device config -> config/birdpi_topology.local.json"
 BIRDS="$BIRDS" ADULT_MODE="$ADULT_MODE" SONG_PLAYER="$SONG_PLAYER" MIC_DEVICE="$MIC_DEVICE" AUDIO_OUTPUT="$AUDIO_OUTPUT" \
-.venv/bin/python - <<'EOF'
+SPEAKER_DEVICE="$SPEAKER_DEVICE" .venv/bin/python - <<'EOF'
 import json, os
 from pathlib import Path
 local = Path('config/birdpi_topology.local.json')
@@ -135,6 +139,8 @@ if os.environ['ADULT_MODE']:
     cfg.setdefault('voice', {})['adult_mode'] = os.environ['ADULT_MODE'] == 'true'
 if os.environ['MIC_DEVICE']:
     cfg.setdefault('voice', {})['mic_device'] = os.environ['MIC_DEVICE']
+if os.environ['SPEAKER_DEVICE']:
+    cfg['audio']['aplay_device'] = os.environ['SPEAKER_DEVICE']
 local.write_text(json.dumps(cfg, indent=2) + '\n')
 print(json.dumps({k: cfg.get(k) for k in ('bird_count', 'audio', 'lms', 'voice')}, indent=2))
 EOF

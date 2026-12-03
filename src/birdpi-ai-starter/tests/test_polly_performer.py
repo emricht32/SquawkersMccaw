@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from polly_performer import AplaySink, LmsSink, PollyPerformer, WavServer
+from polly_performer import AplaySink, LmsSink, PollyPerformer, WavServer, aplay_command
 
 
 class FakeLed:
@@ -108,6 +108,11 @@ class AplayPerformerTest(unittest.TestCase):
         log, clock = [], FakeClock()
         result = make(log, clock, FakePlayer(clock, 0.1), beak=False).perform(b'RIFF', [[0, 0.1]], 0.1)
         self.assertEqual(result['beak'], 'unavailable')
+
+    def test_aplay_command_uses_configured_device(self):
+        self.assertEqual(aplay_command('/t.wav'), ['aplay', '-q', '/t.wav'])
+        self.assertEqual(aplay_command('/t.wav', 'plughw:CARD=Device_1,DEV=0'),
+                         ['aplay', '-q', '-D', 'plughw:CARD=Device_1,DEV=0', '/t.wav'])
 
 
 class FakeLms:

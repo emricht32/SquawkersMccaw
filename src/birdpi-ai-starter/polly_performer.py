@@ -27,8 +27,12 @@ def default_body_factory(pins):
     return BirdBody(pins)
 
 
-def default_player_factory(wav_path):
-    return subprocess.Popen(['aplay', '-q', wav_path], stdin=subprocess.DEVNULL,
+def aplay_command(wav_path, device=None):
+    return ['aplay', '-q', *(['-D', device] if device else []), wav_path]
+
+
+def default_player_factory(wav_path, device=None):
+    return subprocess.Popen(aplay_command(wav_path, device), stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -46,8 +50,9 @@ class AplaySink:
     name = 'aplay'
     start_timeout_s = 0.0
 
-    def __init__(self, player_factory=default_player_factory, clock=time.monotonic):
-        self.player_factory = player_factory
+    def __init__(self, player_factory=None, clock=time.monotonic, device=None):
+        self.device = device
+        self.player_factory = player_factory or (lambda path: default_player_factory(path, device))
         self.clock = clock
         self.proc = None
 

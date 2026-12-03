@@ -58,6 +58,7 @@ New ideas go to **Inbox**, never into the active task.
   - Wi-Fi does not come back after a headless reboot (likely a per-user NetworkManager connection whose password is in the desktop keyring). Fix with `nmcli` (system-wide, autoconnect), add a DHCP reservation, and prove an SSH-able reboot with no login before leaving the field. Not caused by the updater, which changes no network config.
   - Mic: ALSA `default` is playback-only (`capture slave is not defined`) → set `--mic plughw:CARD=…,DEV=0`; don't change the ALSA default (Polly's speech plays through it).
   - Solo Polly doesn't need LMS (no songs, no queue gate). `pi5_setup.sh --birds 1` now uses direct ALSA (`audio.output: aplay`) and disables the leftover Polly player; LMS can be disabled.
+  - 2026-12-03: mic works (`plughw:CARD=Device,DEV=0`, STT OK). Speaker failed: ALSA default = HDMI (error 524); USB speaker is card `Device_1` → `--speaker plughw:CARD=Device_1,DEV=0`. Risk: the two USB audio devices' card names (`Device`/`Device_1`) may swap between reboots; check after a reboot, and pin them with a udev rule if they do.
 
 ### Awaiting Hardware Test
 - _(none)_

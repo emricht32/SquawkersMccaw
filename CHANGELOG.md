@@ -6,6 +6,9 @@ All notable changes to this project are documented here. Follow semantic version
 ### Changed
 - **Solo Polly no longer needs a music server.** `pi5_setup.sh --birds 1` skips LMS, the music sync and the `birdpi-squeezelite-polly` player, and sets `audio.output` to `aplay`, so Polly speaks directly through ALSA as before. On a re-run it disables a leftover Polly player and suggests disabling LMS. `--lms-deb` is only needed for `--birds 5`. Re-runs now restart `birdpi-voice` so `--mic` and audio changes take effect.
 
+### Added
+- **`pi5_setup.sh --speaker DEVICE`** sets `audio.aplay_device`, the ALSA playback device Polly speaks on with `--birds 1`. On a Pi 5, ALSA `default` is HDMI, so a USB speaker needs this (e.g. `plughw:CARD=Device_1,DEV=0`).
+
 ## 0.15.2 - 2026-12-02
 ### Removed
 - **GitHub commit statuses.** The updater no longer posts ✅/❌ to GitHub, so no bird needs a token and the same setup works for any number of birds. Removed: the `github_*` / `status_context` config keys (old configs still load; the keys are ignored), the retry queue (`unposted`), and `install_updater.sh --github-token-file`. Polly's spoken line is the result signal; details stay in `birdpi-update status` and journald.

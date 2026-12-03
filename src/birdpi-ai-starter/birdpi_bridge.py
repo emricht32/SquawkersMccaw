@@ -55,7 +55,7 @@ def audio_output(cfg):
 def build_sink(cfg):
     """Return (sink, polly_player_id or None)."""
     if audio_output(cfg)=='aplay':
-        return AplaySink(),None
+        return AplaySink(device=cfg.get('audio',{}).get('aplay_device')),None
     lms_cfg=cfg.get('lms',{})
     client=make_client(lms_cfg)
     name=lms_cfg.get('polly_player','birdpi-polly')
