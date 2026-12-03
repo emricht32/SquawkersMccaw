@@ -25,11 +25,9 @@ import contextlib
 import fcntl
 import json
 import os
-import re
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -39,7 +37,6 @@ DEFAULT_CONFIG = '/etc/birdpi/update.conf'
 REMOTE_REF = 'refs/birdpi/deploy'
 EXIT_OK, EXIT_ERROR, EXIT_AVAILABLE, EXIT_BLOCKED, EXIT_ROLLED_BACK = 0, 1, 10, 20, 30
 HISTORY_LIMIT = 20
-UNPOSTED_LIMIT = 10
 
 _STARTER = 'src/birdpi-ai-starter'
 # Changes here need a human (re-run pi5_setup.sh / install_updater.sh); reported, never run.
@@ -51,9 +48,6 @@ DEFAULT_MANUAL_PATHS = [
 ]
 # The message is appended as the last argument; runs as the app user.
 DEFAULT_ANNOUNCE = {'cwd': _STARTER, 'command': ['.venv/bin/python', 'birdpi_bridge.py', 'say', '--text']}
-_GITHUB_URL_RE = re.compile(r'^https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?$')
-_GITHUB_REPO_RE = re.compile(r'^[\w.-]+/[\w.-]+$')
-_TOKEN_RE = re.compile(r'^[A-Za-z0-9_]+$')
 
 
 class UpdateError(Exception):
@@ -81,16 +75,11 @@ class Config:
     verify_timeout: float = 120.0
     settle_seconds: float = 20.0
     manual_paths: list[str] = field(default_factory=lambda: list(DEFAULT_MANUAL_PATHS))
-    github_repo: str | None = None
-    github_token_file: Path = Path('/etc/birdpi/github_token')
-    github_api: str = 'https://api.github.com'
-    status_context: str = 'birdpi/polly'
     announce: dict | None = field(default_factory=lambda: dict(DEFAULT_ANNOUNCE))
 
     def __post_init__(self):
         self.repo_dir = Path(self.repo_dir)
         self.state_dir = Path(self.state_dir)
-        self.github_token_file = Path(self.github_token_file)
         self.run_as = self.run_as or None
         self.services = list(self.services)
         self.manual_paths = list(self.manual_paths)
@@ -103,11 +92,6 @@ class Config:
         if self.announce is not None and not (isinstance(self.announce.get('command'), list)
                                               and self.announce['command']):
             raise ValueError(f'announce needs a command list: {self.announce!r}')
-        if self.github_repo is None:
-            match = _GITHUB_URL_RE.match(self.remote_url)
-            self.github_repo = match.group(1) if match else None
-        elif not _GITHUB_REPO_RE.match(self.github_repo):
-            raise ValueError(f'github_repo must be owner/name: {self.github_repo!r}')
 
     @classmethod
     def load(cls, path: str | Path) -> Config:
@@ -333,14 +317,6 @@ class BootResult:
         return EXIT_BLOCKED if self.status == 'blocked' else EXIT_OK
 
 
-def _queued(st: dict, status: tuple[str, str, str] | None) -> list:
-    """The GitHub retry queue plus `status`; only the newest status per commit is kept."""
-    queue = [item for item in st.get('unposted') or [] if not status or item[0] != status[0]]
-    if status:
-        queue.append(list(status))
-    return queue[-UNPOSTED_LIMIT:]
-
-
 def _checkout_safely(repo: Repo, target: str, owners: list[str]) -> None:
     collisions = repo.collisions(target, owners)
     if collisions:
@@ -349,11 +325,11 @@ def _checkout_safely(repo: Repo, target: str, owners: list[str]) -> None:
 
 
 def _installed(state: State, repo: Repo, result: BootResult) -> BootResult:
-    """Record a finished install; the queued GitHub status is part of the same write."""
+    """Record a finished install in one write."""
     result.manual = [p for p in repo.changed_files(result.local, result.remote)
                      if _matches(p, repo.cfg.manual_paths)]
     state.update(op=None, current=result.remote, pending_verify=result.remote, needs_manual=result.manual,
-                 rollback_to=result.local, unposted=_queued(state.load(), github_status('boot', result)))
+                 rollback_to=result.local)
     return result
 
 
@@ -388,9 +364,6 @@ def boot(cfg: Config, state: State) -> BootResult:
             repo.checkout(found.remote)
             result.status = 'applied'
             return _installed(state, repo, result)
-    status = github_status('boot', result)
-    if status:
-        state.update(unposted=_queued(st, status))
     return result
 
 
@@ -505,10 +478,7 @@ class VerifyReport:
 
 
 def verify_and_recover(cfg: Config, state: State, system: System) -> VerifyReport:
-    """Health-check HEAD; if it is a fresh, unhealthy update, return to the rollback commit.
-
-    Every terminal outcome is written together with its queued GitHub status.
-    """
+    """Health-check HEAD; if it is a fresh, unhealthy update, return to the rollback commit."""
     repo = Repo(cfg)
     head = repo.head()
     st = state.load()
@@ -523,8 +493,7 @@ def verify_and_recover(cfg: Config, state: State, system: System) -> VerifyRepor
     report = VerifyReport('healthy', head, head, fresh, manual=(st.get('needs_manual') or []) if fresh else [])
     first = verify(cfg, system)
     if first.healthy:
-        state.update(pending_verify=None, last_good=head, current=head,
-                     unposted=_queued(st, github_status('verify', report)))
+        state.update(pending_verify=None, last_good=head, current=head)
         return report
 
     report.problems = first.problems
@@ -532,7 +501,7 @@ def verify_and_recover(cfg: Config, state: State, system: System) -> VerifyRepor
     if not fresh or not target or target in (head, st.get('bad')):
         report.status = 'unhealthy'
         if fresh:
-            state.update(pending_verify=None, unposted=_queued(st, github_status('verify', report)))
+            state.update(pending_verify=None)
         return report
 
     # A forced checkout discards edits and untracked files in the way: check before touching anything.
@@ -540,7 +509,7 @@ def verify_and_recover(cfg: Config, state: State, system: System) -> VerifyRepor
     if blockers:
         report.status = 'rollback-failed'
         report.error = f'local files block the rollback: {", ".join(blockers[:5])}'
-        state.update(pending_verify=None, bad=head, unposted=_queued(st, github_status('verify', report)))
+        state.update(pending_verify=None, bad=head)
         return report
 
     # `bad` + the revert op are one write: from here on, boot and verify finish the revert.
@@ -569,7 +538,6 @@ def _finish_revert(cfg: Config, state: State, system: System, repo: Repo, op: di
         report.error = report.error or 'checkout did not reach the rollback commit'
     if report.status == 'rollback-failed':
         # The op stays: the next boot redoes the checkout and this check runs again.
-        state.update(unposted=_queued(state.load(), github_status('verify', report)))
         return report
 
     second = verify(cfg, system)
@@ -580,68 +548,8 @@ def _finish_revert(cfg: Config, state: State, system: System, repo: Repo, op: di
     else:
         # `bad` stays set: retrying the same commit needs a new push, never an automatic flip-flop.
         report.status, changes = 'rollback-unhealthy', {}
-    state.update(op=None, current=op['target'], **changes,
-                 unposted=_queued(state.load(), github_status('verify', report)))
+    state.update(op=None, current=op['target'], **changes)
     return report
-
-
-# Fixed strings only: the repo is public, so no step output, paths or errors go to GitHub.
-_STATUS_TEXT = {
-    ('boot', 'applied'): ('pending', 'Installed on Polly, checking health'),
-    ('boot', 'resumed-install'): ('pending', 'Installed on Polly after a power cut, checking health'),
-    ('boot', 'unverified'): ('pending', 'Waiting: Polly must pass a health check, then reboot'),
-    ('verify', 'rolled-back'): ('failure', 'Unhealthy on Polly; rolled back to the previous version'),
-    ('verify', 'rollback-failed'): ('failure', 'Unhealthy on Polly; rollback failed, needs attention'),
-    ('verify', 'rollback-unhealthy'): ('failure', 'Unhealthy on Polly; previous version unhealthy too'),
-}
-
-
-def github_status(command: str, result) -> tuple[str, str, str] | None:
-    """(sha, state, description) to show on the commit in GitHub, or None."""
-    if command == 'boot':
-        if result.status == 'blocked':
-            reason = 'would overwrite local files' if result.collisions else 'files were edited on Polly'
-            return result.remote, 'failure', f'Not installed: {reason}'
-        text = _STATUS_TEXT.get(('boot', result.status))
-        return (result.remote, *text) if text else None
-    if not result.fresh:
-        return None
-    if result.status == 'healthy':
-        return result.checked, 'success', 'Healthy on Polly' + (' (needs manual setup)' if result.manual else '')
-    if result.status == 'unhealthy':
-        return result.checked, 'failure', 'Unhealthy on Polly'
-    return (result.checked, *_STATUS_TEXT[('verify', result.status)])
-
-
-def post_github_status(cfg: Config, sha: str, status: str, description: str) -> bool:
-    """Returns False when no token is configured."""
-    try:
-        token = cfg.github_token_file.read_text().strip()
-    except FileNotFoundError:
-        return False
-    except OSError as e:
-        raise UpdateError(f'cannot read GitHub token file: {e.strerror}') from e
-    if not token or not cfg.github_repo:
-        return False
-    if not _TOKEN_RE.match(token):
-        raise UpdateError('GitHub token file is malformed')
-    body = json.dumps({'state': status, 'description': description[:140],
-                       'context': cfg.status_context}).encode()
-    req = urllib.request.Request(
-        f'{cfg.github_api.rstrip("/")}/repos/{cfg.github_repo}/statuses/{sha}', body, method='POST',
-        headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
-                 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'birdpi-update',
-                 'Content-Type': 'application/json'})
-    try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10):
-            return True
-    except urllib.error.HTTPError as e:
-        e.close()
-        raise UpdateError(f'GitHub status not posted: HTTP {e.code}') from e
-    except urllib.error.URLError as e:
-        raise UpdateError(f'GitHub status not posted: {e.reason}') from e
-    except (OSError, ValueError) as e:
-        raise UpdateError(f'GitHub status not posted: {type(e).__name__}') from e
 
 
 def announcement(command: str, result, last_boot: str | None) -> str | None:
@@ -650,7 +558,7 @@ def announcement(command: str, result, last_boot: str | None) -> str | None:
         return None
     if result.status == 'rolled-back':
         return 'Update failed. I went back to the previous version.'
-    if result.status in ('rollback-failed', 'rollback-unhealthy'):
+    if result.status in ('rollback-failed', 'rollback-unhealthy') or (result.status == 'unhealthy' and result.fresh):
         return 'Update failed and I could not recover. I need help.'
     if result.status != 'healthy':
         return None
@@ -658,23 +566,14 @@ def announcement(command: str, result, last_boot: str | None) -> str | None:
         return 'Update installed.' + (' Some setup changes need a human.' if result.manual else '')
     if last_boot == 'blocked':
         return 'Update skipped because of local changes on me.'
+    if last_boot == 'unverified':
+        return 'An update is waiting. Reboot me again to install it.'
     return None
 
 
 def notify(cfg: Config, state: State, command: str, result) -> list[str]:
-    """Best effort: post queued GitHub commit statuses + Polly's line. Returns warnings."""
+    """Best effort: Polly says the result out loud. Returns warnings."""
     warnings = []
-    queue = list(state.load().get('unposted') or [])
-    unposted = []
-    for item in queue:
-        try:
-            post_github_status(cfg, *item)
-        except UpdateError as e:
-            warnings.append(str(e))
-            unposted.append(item)
-    if queue:
-        state.update(unposted=unposted)
-
     message = announcement(command, result, state.load().get('last_boot'))
     if message and cfg.announce:
         repo = Repo(cfg)

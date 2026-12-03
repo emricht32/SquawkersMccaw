@@ -18,7 +18,7 @@ from unittest import mock
 from birdpi_update import (DEFAULT_ANNOUNCE, DEFAULT_MANUAL_PATHS, EXIT_AVAILABLE, EXIT_BLOCKED,
                            EXIT_ERROR, EXIT_OK, EXIT_ROLLED_BACK, HISTORY_LIMIT, BootResult, Config,
                            State, System, UpdateError, VerifyReport, announcement, boot, check,
-                           github_status, main, post_github_status, verify, verify_and_recover)
+                           main, verify, verify_and_recover)
 
 BRANCH = 'deploy/polly'
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -100,7 +100,7 @@ class RepoFixture(unittest.TestCase):
     def write_config(self, **overrides):
         data = {'repo_dir': str(self.pi), 'remote_url': str(self.origin), 'branch': BRANCH,
                 'state_dir': str(self.state.dir), 'announce': None, 'verify_timeout': 10,
-                'settle_seconds': 4, 'github_token_file': str(self.root / 'no_token')}
+                'settle_seconds': 4}
         data.update(overrides)
         self.config_path.write_text(json.dumps(data))
         self.cfg = Config.load(self.config_path)
@@ -156,8 +156,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.health_url, 'http://127.0.0.1:8081/health')
         self.assertEqual(cfg.speech_url, 'http://127.0.0.1:8081/health/speech?bird=polly')
         self.assertEqual(cfg.voice_heartbeat, 'src/birdpi-ai-starter/data/voice.heartbeat')
-        self.assertEqual(cfg.github_repo, 'o/r')
         self.assertEqual(cfg.state_dir, Path('/var/lib/birdpi-update'))
+
+    def test_configs_from_older_releases_still_load(self):
+        self.load({'github_repo': 'o/r', 'github_token_file': '/etc/birdpi/github_token'})
 
     def test_missing_keys(self):
         with tempfile.NamedTemporaryFile('w', suffix='.conf', delete=False) as f:
@@ -175,13 +177,7 @@ class ConfigTests(unittest.TestCase):
         for url in ('--upload-pack=evil', 'ssh://host/r.git', 'git@github.com:o/r.git', 'file:x', 'relative/r'):
             with self.subTest(url=url), self.assertRaisesRegex(UpdateError, 'remote_url'):
                 self.load({'remote_url': url})
-        self.assertIsNone(self.load({'remote_url': '/srv/mirror.git'}).github_repo)
-
-    def test_github_repo_only_from_github_https(self):
-        self.assertEqual(self.load({'remote_url': 'https://github.com/o/r'}).github_repo, 'o/r')
-        self.assertIsNone(self.load({'remote_url': 'https://evil.example/github.com/o/r.git'}).github_repo)
-        with self.assertRaisesRegex(UpdateError, 'owner/name'):
-            self.load({'github_repo': 'a/b/../c'})
+        self.assertEqual(self.load({'remote_url': '/srv/mirror.git'}).remote_url, '/srv/mirror.git')
 
     def test_bad_values(self):
         with self.assertRaisesRegex(UpdateError, 'invalid value'):
@@ -253,18 +249,17 @@ class BootTests(RepoFixture):
         # One write before the checkout (op), one after it (everything else) - never split.
         self.assertEqual(writes[0], {'op': {'kind': 'install', 'from': self.v1, 'target': new}})
         self.assertEqual(writes[1], {'op': None, 'current': new, 'pending_verify': new, 'needs_manual': [],
-                                     'rollback_to': self.v1,
-                                     'unposted': [[new, 'pending', 'Installed on Polly, checking health']]})
+                                     'rollback_to': self.v1})
         self.assertEqual(len(writes), 2)
 
     def test_never_stacks_an_update_on_an_unverified_release(self):
         for last_good in (None, 'not-head'):
             with self.subTest(last_good=last_good):
                 self.state.update(last_good=last_good)
-                new = self.push({'app.py': f'{last_good}\n'})
+                self.push({'app.py': f'{last_good}\n'})
                 result = boot(self.cfg, self.state)
                 self.assertEqual((result.status, result.exit_code, self.head()), ('unverified', EXIT_OK, self.v1))
-                self.assertEqual(self.state.load()['unposted'][-1][:2], [new, 'pending'])
+                self.assertIsNone(self.state.load().get('op'))
 
     def test_an_install_cut_off_before_verify_is_verified_before_anything_newer(self):
         a = self.push_v2()
@@ -398,7 +393,6 @@ class BootTests(RepoFixture):
         self.assertEqual((report.status, report.checked, report.rolled_back_to), ('rolled-back', bad, self.v1))
         st = self.state.load()
         self.assertEqual((st['op'], st['current'], st['last_good'], st['bad']), (None, self.v1, self.v1, bad))
-        self.assertEqual(st['unposted'][-1][:2], [bad, 'failure'])
         self.assertEqual(boot(self.cfg, self.state).status, 'skipped-bad')
         self.assertEqual(self.head(), self.v1)
 
@@ -583,23 +577,20 @@ class RollbackTests(RepoFixture):
         self.assertEqual(self.state.load()['last_good'], self.v1)
 
     def test_fresh_failure_with_nowhere_to_go_is_recorded_once(self):
-        new = self.deploy_v2()
+        self.deploy_v2()
         self.state.update(rollback_to=None)
         report = verify_and_recover(self.cfg, self.state, self.broken_when_v2())
-        self.assertEqual(report.status, 'unhealthy')
-        st = self.state.load()
-        self.assertEqual((st['pending_verify'], st['unposted'][-1]), (None, [new, 'failure', 'Unhealthy on Polly']))
+        self.assertEqual((report.status, report.fresh), ('unhealthy', True))
+        self.assertIsNone(self.state.load()['pending_verify'])
 
-    def test_outcome_and_its_status_are_one_write(self):
+    def test_healthy_outcome_is_one_write(self):
         new = self.deploy_v2()
         writes = []
         real_update = State.update
         with mock.patch.object(State, 'update', autospec=True,
                                side_effect=lambda s, **kw: writes.append(kw) or real_update(s, **kw)):
             verify_and_recover(self.cfg, self.state, FakeSystem())
-        self.assertEqual(len(writes), 1)
-        self.assertEqual((writes[0]['pending_verify'], writes[0]['last_good']), (None, new))
-        self.assertEqual(writes[0]['unposted'], [[new, 'success', 'Healthy on Polly']])
+        self.assertEqual(writes, [{'pending_verify': None, 'last_good': new, 'current': new}])
 
 
 class SystemTests(unittest.TestCase):
@@ -665,175 +656,68 @@ def verify_report(status, fresh=True, **kw):
     return VerifyReport(status, checked='chk', current='cur', fresh=fresh, **kw)
 
 
-class GithubStatusMappingTests(unittest.TestCase):
-    def test_boot(self):
-        self.assertEqual(github_status('boot', boot_result('applied'))[:2], ('new', 'pending'))
-        self.assertEqual(github_status('boot', boot_result('resumed-install'))[:2], ('new', 'pending'))
-        self.assertEqual(github_status('boot', boot_result('unverified'))[:2], ('new', 'pending'))
-        self.assertEqual(github_status('boot', boot_result('blocked', modified=['a.py'])),
-                         ('new', 'failure', 'Not installed: files were edited on Polly'))
-        self.assertEqual(github_status('boot', boot_result('blocked', collisions=['local.json']))[2],
-                         'Not installed: would overwrite local files')
-        for status in ('up-to-date', 'skipped-bad', 'resumed-revert'):
-            self.assertIsNone(github_status('boot', boot_result(status)))
-
-    def test_verify(self):
-        self.assertEqual(github_status('verify', verify_report('healthy')), ('chk', 'success', 'Healthy on Polly'))
-        self.assertIn('needs manual setup', github_status('verify', verify_report('healthy', manual=['s']))[2])
-        for status in ('unhealthy', 'rolled-back', 'rollback-failed', 'rollback-unhealthy'):
-            self.assertEqual(github_status('verify', verify_report(status))[:2], ('chk', 'failure'))
-        self.assertIsNone(github_status('verify', verify_report('healthy', fresh=False)))
-        self.assertIsNone(github_status('verify', verify_report('unhealthy', fresh=False)))
-
-    def test_descriptions_never_contain_details(self):
-        report = verify_report('rolled-back', problems=['/home/pi/secret path'], error='Traceback ...')
-        self.assertNotIn('secret', github_status('verify', report)[2])
-
-
 class AnnouncementTests(unittest.TestCase):
     def test_messages(self):
         self.assertEqual(announcement('verify', verify_report('healthy'), None), 'Update installed.')
         self.assertIn('need a human', announcement('verify', verify_report('healthy', manual=['s']), None))
         self.assertIn('went back', announcement('verify', verify_report('rolled-back'), None))
-        self.assertIn('need help', announcement('verify', verify_report('rollback-failed'), None))
+        for status in ('rollback-failed', 'rollback-unhealthy', 'unhealthy'):
+            self.assertIn('need help', announcement('verify', verify_report(status), None))
         self.assertIn('local changes', announcement('verify', verify_report('healthy', fresh=False), 'blocked'))
+        self.assertIn('Reboot me again', announcement('verify', verify_report('healthy', fresh=False), 'unverified'))
 
     def test_silent_when_nothing_happened(self):
         for last_boot in (None, 'up-to-date', 'skipped-bad', 'error', 'resumed-revert'):
             self.assertIsNone(announcement('verify', verify_report('healthy', fresh=False), last_boot))
-        self.assertIsNone(announcement('verify', verify_report('unhealthy'), None))
+        self.assertIsNone(announcement('verify', verify_report('unhealthy', fresh=False), None))
+        self.assertIsNone(announcement('verify', verify_report('interrupted', fresh=False), None))
         self.assertIsNone(announcement('boot', boot_result('applied'), None))
 
 
-class FakeGithub:
-    """Local stand-in for POST /repos/{repo}/statuses/{sha}."""
-
-    def __init__(self, test, code=201):
-        self.posts = []
-        self.code = code
-        outer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                if outer.code < 300:
-                    outer.posts.append({'sha': self.path.rsplit('/', 1)[1], 'path': self.path,
-                                        'auth': self.headers['Authorization'], **body})
-                self.send_response(outer.code)
-                self.end_headers()
-
-            def log_message(self, *args):
-                pass
-
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        test.addCleanup(self.server.server_close)
-        test.addCleanup(self.server.shutdown)
-        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
-
-
-class PostStatusTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.token = Path(tmp.name) / 'token'
-        self.token.write_text('github_pat_s3cret\n')
-
-    def cfg(self, api):
-        return Config(repo_dir='/x', remote_url='https://github.com/o/r.git', branch='b',
-                      github_api=api, github_token_file=self.token)
-
-    def test_posts_status(self):
-        gh = FakeGithub(self)
-        self.assertTrue(post_github_status(self.cfg(gh.url), 'abc123', 'success', 'x' * 200))
-        post = gh.posts[0]
-        self.assertEqual((post['path'], post['auth']), ('/repos/o/r/statuses/abc123', 'Bearer github_pat_s3cret'))
-        self.assertEqual((post['state'], post['context'], len(post['description'])), ('success', 'birdpi/polly', 140))
-
-    def test_no_token_skips(self):
-        gh = FakeGithub(self)
-        self.token.unlink()
-        self.assertFalse(post_github_status(self.cfg(gh.url), 'abc', 'success', 'd'))
-        self.assertEqual(gh.posts, [])
-
-    def test_errors_never_echo_the_token(self):
-        gh = FakeGithub(self, code=401)
-        for token in ('github_pat_s3cret', 'bad token\nX-Injected: 1'):
-            self.token.write_text(token)
-            with self.subTest(token=token), self.assertRaises(UpdateError) as ctx:
-                post_github_status(self.cfg(gh.url), 'abc', 'success', 'd')
-            self.assertNotIn('s3cret', str(ctx.exception))
-            self.assertNotIn('Injected', str(ctx.exception))
-
-    def test_unreachable_api(self):
-        with self.assertRaisesRegex(UpdateError, 'not posted'):
-            post_github_status(self.cfg('http://127.0.0.1:1'), 'abc', 'success', 'd')
-
-
 class NotifyCliTests(RepoFixture):
-    """boot/verify through main(): GitHub statuses + Polly's line, never failing the update."""
+    """boot/verify through main(): Polly's line, never failing the update."""
 
     def setUp(self):
         super().setUp()
-        self.gh = FakeGithub(self)
-        self.token = self.root / 'token'
-        self.token.write_text('t0k\n')
         self.said = self.root / 'said.txt'
         speak = 'import sys; open(sys.argv[1], "a").write(sys.argv[2] + "\\n")'
-        self.write_config(github_api=self.gh.url, github_repo='o/r', github_token_file=str(self.token),
-                          announce={'command': [sys.executable, '-c', speak, str(self.said)]})
+        self.write_config(announce={'command': [sys.executable, '-c', speak, str(self.said)]})
 
     def verify_cli(self, fake=None):
         with mock.patch('birdpi_update.System', return_value=fake or FakeSystem()):
             return self.run_cli('verify')
 
-    def test_update_cycle_posts_pending_then_success_and_announces(self):
-        new = self.push_v2()
+    def test_update_cycle_announces(self):
+        self.push_v2()
         self.assertEqual(self.run_cli('boot')[0], EXIT_OK)
         code, out, _ = self.verify_cli()
         self.assertEqual(code, EXIT_OK)
         self.assertIn('status=healthy', out)
-        self.assertEqual([(p['sha'], p['state']) for p in self.gh.posts], [(new, 'pending'), (new, 'success')])
         self.assertEqual(self.said.read_text(), 'Update installed.\n')
 
-    def test_quiet_boot_posts_and_says_nothing(self):
+    def test_quiet_boot_says_nothing(self):
         self.run_cli('boot')
         self.verify_cli()
-        self.assertEqual((self.gh.posts, self.said.exists()), ([], False))
+        self.assertFalse(self.said.exists())
 
-    def test_blocked_is_reported_on_the_pushed_commit(self):
-        new = self.push_v2()
+    def test_blocked_is_announced(self):
+        self.push_v2()
         (self.pi / 'app.py').write_text('edited on the pi\n')
         self.assertEqual(self.run_cli('boot')[0], EXIT_BLOCKED)
         self.verify_cli()
-        self.assertEqual((self.gh.posts[0]['sha'], self.gh.posts[0]['state']), (new, 'failure'))
         self.assertEqual(self.said.read_text(), 'Update skipped because of local changes on me.\n')
 
-    def test_failed_posts_are_retried_and_only_the_newest_status_survives(self):
-        new = self.push_v2()
-        self.gh.code = 503
-        code, out, _ = self.run_cli('boot')
-        self.assertEqual(code, EXIT_OK)
-        self.assertIn('notify_warning=GitHub status not posted: HTTP 503', out)
-        self.assertEqual(self.state.load()['unposted'], [[new, 'pending', 'Installed on Polly, checking health']])
-        self.gh.code = 201
-        self.verify_cli()
-        # The stale 'pending' is never posted after (or instead of) the outcome.
-        self.assertEqual([(p['sha'], p['state']) for p in self.gh.posts], [(new, 'success')])
-        self.assertEqual(self.state.load()['unposted'], [])
-
-    def test_failed_outcome_post_is_retried_on_the_next_run(self):
-        new = self.push_v2()
+    def test_waiting_for_a_second_reboot_is_announced(self):
+        self.state.update(last_good=None)
+        self.push_v2()
         self.run_cli('boot')
-        self.gh.code = 503
         self.verify_cli()
-        self.gh.code = 201
-        self.run_cli('boot')
-        self.assertEqual([(p['sha'], p['state']) for p in self.gh.posts], [(new, 'pending'), (new, 'success')])
+        self.assertEqual(self.said.read_text(), 'An update is waiting. Reboot me again to install it.\n')
+        self.assertEqual(self.run_cli('boot')[0], EXIT_OK)
+        self.assertEqual(self.state.load()['last_boot'], 'applied')
 
     def test_announce_failure_is_a_warning(self):
-        self.write_config(github_api=self.gh.url, github_repo='o/r', github_token_file=str(self.token),
-                          announce={'command': [sys.executable, '-c', 'raise SystemExit(3)']})
+        self.write_config(announce={'command': [sys.executable, '-c', 'raise SystemExit(3)']})
         self.push_v2()
         self.run_cli('boot')
         code, out, _ = self.verify_cli()
@@ -918,8 +802,8 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue((self.root / 'etc/systemd/system' / unit).is_file())
         self.assertEqual((self.mode(self.conf), self.mode(self.conf.parent)), (0o600, 0o700))
         cfg = Config.load(self.conf)
-        self.assertEqual((cfg.repo_dir, cfg.branch, cfg.run_as, cfg.github_repo),
-                         (REPO_ROOT, 'deploy/polly', 'tester', 'emricht32/SquawkersMccaw'))
+        self.assertEqual((cfg.repo_dir, cfg.branch, cfg.run_as, cfg.remote_url),
+                         (REPO_ROOT, 'deploy/polly', 'tester', 'https://github.com/emricht32/SquawkersMccaw.git'))
         self.assertIn('Storage=persistent', (self.root / 'etc/systemd/journald.conf.d/birdpi.conf').read_text())
 
     def test_rerun_keeps_edited_config_and_reasserts_modes(self):
@@ -927,13 +811,10 @@ class InstallerTests(unittest.TestCase):
         self.conf.write_text(self.conf.read_text().replace('deploy/polly', 'deploy/custom'))
         self.conf.chmod(0o644)
         self.conf.parent.chmod(0o755)
-        token = self.root / 'token.txt'
-        token.write_text('t\n')
-        r = self.install('--user', 'tester', '--github-token-file', str(token))
+        r = self.install('--user', 'tester')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(Config.load(self.conf).branch, 'deploy/custom')
         self.assertEqual((self.mode(self.conf), self.mode(self.conf.parent)), (0o600, 0o700))
-        self.assertEqual(self.mode(self.root / 'etc/birdpi/github_token'), 0o600)
 
     def test_requires_a_non_root_user(self):
         env = {k: v for k, v in os.environ.items() if k != 'SUDO_USER'}

@@ -14,19 +14,18 @@ New ideas go to **Inbox**, never into the active task.
 - _(none)_
 
 ### Ready (max 3)
-1. **DEV-24** — Optionally re-audit v0.15.1 once more with the second model. v0.14.0 and v0.15.0 must not be installed.
-2. **DEV-18** — Create the GitHub token (10 min): fine-grained, this repo only, "Commit statuses: Read and write", nothing else; save it to a file you'll copy to the Pi.
-3. **Setup session** (off VPN, Pi 5) — checklist below. Last SSH.
+1. **DEV-24** — Optionally re-audit once more with the second model. v0.14.0 and v0.15.0 must not be installed.
+2. **Setup session** (off VPN, Pi 5) — checklist below. Last SSH.
 
 **Setup-session checklist (last SSH, Pi 5).** `<A>` = the `v0.15.1` commit.
 1. DEV-01/02: `systemctl status birdpi-tts birdpi-voice lyrionmusicserver`; in the repo: `git status` (must be clean), `git rev-parse HEAD` + branch (write down = manual fallback). `ls config/*.local.json data/` (local state the updater will protect).
 2. On the Pi: `git fetch https://github.com/emricht32/SquawkersMccaw v0.15.1 && git checkout --detach FETCH_HEAD` (= `<A>`), then `sudo systemctl restart birdpi-tts birdpi-voice`.
 3. From the Mac: `git push https://github.com/emricht32/SquawkersMccaw.git 'v0.15.1^{commit}:refs/heads/deploy/polly'` (deploy branch = what the Pi now runs).
 4. DEV-03: `git ls-remote https://github.com/emricht32/SquawkersMccaw deploy/polly` on the Pi.
-5. `sudo ./src/birdpi-ai-starter/install_updater.sh --user $USER --github-token-file <token>`; then `shred -u <token>`.
+5. `sudo ./src/birdpi-ai-starter/install_updater.sh --user $USER`.
 6. `sudo birdpi-update check` → expect `status=up-to-date`. Check LMS sync format once: `curl -s -d '{"id":1,"method":"slim.request","params":["<polly mac>",["sync","?"]]}' localhost:9000/jsonrpc.js` → expect `"_sync":"-"`. Check the new health signals: `curl -s 'localhost:8081/health/speech?bird=polly'` → `"ok": true`; `cat src/birdpi-ai-starter/data/voice.heartbeat` twice, 10 s apart → `monotonic` grows.
-7. DEV-11: `sudo reboot`; after ~3 min `sudo birdpi-update status` (expect `last_good` = `<A>`; the first boot only records this baseline), `journalctl -u birdpi-update -u birdpi-update-verify -b`. Then push a harmless commit to `deploy/polly`, reboot, expect GitHub ✅ and "Update installed."
-8. DEV-13 (don't give up SSH until these pass on the real Pi): reboot with network unplugged (current release boots; note how long `network-online` waits); push a deliberately broken commit (e.g. `birdpi-voice` exits at start), reboot, confirm `git rev-parse HEAD` = previous SHA, both services running, GitHub ❌ on the broken commit, Polly says the rollback line (or `notify_warning` in `birdpi-update status`).
+7. DEV-11: `sudo reboot`; after ~3 min `sudo birdpi-update status` (expect `last_good` = `<A>`; the first boot only records this baseline), `journalctl -u birdpi-update -u birdpi-update-verify -b`. Then push a harmless commit to `deploy/polly`, reboot, expect "Update installed."
+8. DEV-13 (don't give up SSH until these pass on the real Pi): reboot with network unplugged (current release boots; note how long `network-online` waits); push a deliberately broken commit (e.g. `birdpi-voice` exits at start), reboot, confirm `git rev-parse HEAD` = previous SHA, both services running, Polly says the rollback line (or `notify_warning` in `birdpi-update status`).
 
 ### Audit triage (DEV-17, 2026-12-02) — all fixed in v0.15.0 (DEV-19..22); v0.14.0 must not be installed
 | Finding | Verdict | Ticket |
@@ -66,12 +65,12 @@ New ideas go to **Inbox**, never into the active task.
 
 ## Milestone A — Push-to-deploy for Polly (Pi 5)
 
-**Goal:** while on VPN, `git push origin HEAD:deploy/polly` → power-cycle/reboot Polly → she installs it at boot → result shows as a ✅/❌ on the commit in GitHub and Polly says it out loud. No SSH after one last setup session.
+**Goal:** while on VPN, `git push origin HEAD:deploy/polly` → power-cycle/reboot Polly → she installs it at boot → Polly says the result out loud. No SSH after one last setup session. Nothing on the bird needs credentials or reports back to GitHub, so the same setup works for any number of birds.
 
 - **Plan A (build now):** check + apply on startup only. Deploy = push, then reboot.
 - **Plan B (only if Plan A gets annoying):** same updater on a 1–2 min timer, no reboot needed (DEV-16).
 
-**Order:** ~~DEV-04 → DEV-08 → DEV-10 → DEV-07 → DEV-09 → DEV-12 → DEV-14 → DEV-15 → DEV-17 audit → DEV-20 → DEV-19 → DEV-21 → DEV-22 → tag v0.15.0~~ → DEV-23 re-audit → DEV-18 (token) → **setup session** (checklist above incl. DEV-13 — last time off VPN)
+**Order:** ~~DEV-04 → DEV-08 → DEV-10 → DEV-07 → DEV-09 → DEV-12 → DEV-14 → DEV-15 → DEV-17 audit → DEV-20 → DEV-19 → DEV-21 → DEV-22 → tag v0.15.0~~ → DEV-23 re-audit → **setup session** (checklist above incl. DEV-13 — last time off VPN)
 
 **Design decisions**
 - Pull, not push: the Pi polls GitHub (repo is public → anonymous HTTPS, no credentials to pull). Pushing to `deploy/polly` *is* the manual trigger, so normal commits on working branches never deploy.
@@ -81,8 +80,8 @@ New ideas go to **Inbox**, never into the active task.
 - Updating before the app starts means no mid-performance restarts in Plan A. Plan B must ask LMS (9090) whether `birdpi-polly` / the song player is playing and defer if so.
 - Local state is already gitignored (`config/*.local.json`, `data/`, `.venv/`, `output/`, models). Tracked edits block an update, and so does a commit that would start tracking a path that already exists untracked/ignored on the Pi.
 - GitHub unreachable → log and boot the current release.
-- The Pi's checkout runs on a detached HEAD at the deploy commit (no local branch gets rewritten). State lives in `/var/lib/birdpi-update/state.json` (`op` = in-flight install/revert, `current`, `pending_verify` (a SHA), `rollback_to`, `last_good`, `bad`, `needs_manual`, `unposted`, `last_boot`, `history`); one fsynced write per transition. `birdpi-update status` prints it.
-- Rollback: stop app → check out `rollback_to` (= `last_good`, else the pre-install commit) → start app → re-verify. Any failure = `rollback-failed`, never marked good; the revert finishes at next boot. A rejected SHA stays skipped until the branch moves (push a new commit — even an empty one — to retry), even if the old version is unhealthy too.
+- The Pi's checkout runs on a detached HEAD at the deploy commit (no local branch gets rewritten). State lives in `/var/lib/birdpi-update/state.json` (`op` = in-flight install/revert, `current`, `pending_verify` (a SHA), `rollback_to`, `last_good`, `bad`, `needs_manual`, `last_boot`, `history`); one fsynced write per transition. `birdpi-update status` prints it.
+- Rollback: stop app → check out `rollback_to` (= `last_good`; updates are only installed on top of it) → start app → re-verify. Any failure = `rollback-failed`, never marked good; the revert finishes at next boot. A rejected SHA stays skipped until the branch moves (push a new commit — even an empty one — to retry), even if the old version is unhealthy too.
 - Python deps live in `src/birdpi-ai-starter/requirements-pi5.txt` (used by `pi5_setup.sh`).
 - Prefer `sudo reboot` over yanking power when possible (SD-card writes during git checkout); if power-cycling is the only option, the interrupted switch is finished at the next boot.
 - Scope: Pi 5 only. The pCP Zeros (no systemd, different filesystem) come later.
@@ -93,7 +92,7 @@ New ideas go to **Inbox**, never into the active task.
 
 ## Inbox (unsorted ideas)
 - Pull TST-10 forward: → next after the audit fixes.
-- Deeper health check: voice-service readiness signal + a TTS synthesis smoke test (audit Medium; `/health` only proves the server answers).
+- If Polly can't speak (TTS down), there is no remote signal; the result is only in `birdpi-update status` / journald. A per-bird signal that scales (e.g. LED pattern) could come later.
 - Later: make deps/catalog/music updates reversible (per-release venv, transactional catalog) so they can move back from "manual" to automatic.
 - Pre-deploy check on the Mac: run unit tests before `git push origin HEAD:deploy/polly` (git alias or a tiny script; only if it's actually forgotten).
 - Voice admin later reuses the updater: "Polly, what version are you?" / "check for updates" → existing `voice_intents` → `systemctl start birdpi-update`.
@@ -134,15 +133,15 @@ Legend: `[ ]` not done · `[x]` done · P0 foundation · P1 enabling · P2 enter
 - [ ] DEV-11 Setup session: install updater + timer on the Pi, dry-run, then one real update (20) — **last SSH**
 - [x] DEV-12 Boot units + `install_updater.sh` (30) — `systemd/birdpi-update.service` (oneshot, Before app) + `birdpi-update-verify.service` (Type=exec, After app); installer has `--prefix` for tests
 - [ ] DEV-13 End-to-end test from the Mac while on VPN: push good commit + reboot, push broken commit + reboot (expect rollback), reboot with network unplugged (expect current release boots) (20)
-- [x] DEV-14 NEW: GitHub commit status on the deployed SHA (30) — context `birdpi/polly`; pending at boot, success/failure after verify; token `/etc/birdpi/github_token` (fine-grained, this repo, "Commit statuses: write")
-- [x] DEV-15 NEW: Polly announces the update result (20) — via new `birdpi_bridge.py say` (LMS player + beak + song gate). No prerecorded WAV fallback: squeezelite owns the audio device, and the GitHub status covers the TTS-down case
+- [x] ~~DEV-14 NEW: GitHub commit status on the deployed SHA~~ — removed: not needed, needs a token per bird, doesn't scale past one bird
+- [x] DEV-15 NEW: Polly announces the update result (20) — via new `birdpi_bridge.py say` (LMS player + beak + song gate). No prerecorded WAV fallback: squeezelite owns the audio device
 - [x] DEV-17 NEW: Independent audit of Milestone A by a second model (30) — 6 High, 4 Medium, 1 Low; triaged into DEV-19..22
-- [ ] DEV-18 NEW: Create the GitHub token (10) — **Ready**. (From the Mac on VPN, push via the HTTPS URL; SSH port 22 is blocked.)
+- [ ] ~~DEV-18 NEW: Create the GitHub token~~ — dropped with DEV-14
 - [x] DEV-19 NEW: Power-cut-safe, honest update/rollback state machine (60)
 - [x] DEV-20 NEW: Code-only updates + block collisions with untracked/ignored local files (30)
 - [x] DEV-21 NEW: `say` never touches other players, checks Polly sync, honest exit code; fixed public status text; retried statuses (30)
 - [x] DEV-22 NEW: Audit Lows: `git check-ref-format`, https/absolute remote only, installer re-asserts modes, manual-path list, settle-window polling, `check` takes the lock, docs wording (30)
-- [ ] DEV-23 NEW: Re-audit v0.15.0 (30) — **Ready**
+- [x] DEV-23 NEW: Re-audit v0.15.0 (30) — fixed in v0.15.1
 - [ ] DEV-16 NEW, Plan B: 1–2 min `birdpi-update.timer` reusing the same updater; adds restart of the app services + defer while LMS is playing (30) — only if reboot-to-deploy is too slow
 
 ### OBS — Headless Status & Diagnostics (P0)
@@ -153,7 +152,7 @@ Legend: `[ ]` not done · `[x]` done · P0 foundation · P1 enabling · P2 enter
 - [ ] OBS-05 Add update-started notification (15) — Pi 5: covered by DEV-15
 - [ ] OBS-06 Add update-completed notification (15) — Pi 5: covered by DEV-15
 - [ ] OBS-07 Add failure notification (20) — Pi 5: covered by DEV-15
-- [ ] OBS-08 Expose application version and uptime (20) — version via DEV-14 commit status
+- [ ] OBS-08 Expose application version and uptime (20) — version via `birdpi-update status` (`current`)
 - [ ] OBS-09 Add application health check (30) — first version lives in DEV-08
 - [ ] OBS-10 Add crash detection and recovery (30) — Pi 5 already has systemd `Restart=always`; remaining work: restart-loop limit + notification
 - [ ] OBS-11 Persist recent errors across reboots (30) — Pi 5: `install_updater.sh` writes the journald drop-in (`Storage=persistent`, 100 MB cap); **Awaiting setup session**

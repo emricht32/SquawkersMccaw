@@ -2,7 +2,7 @@
 # Install birdpi-update and its boot units on the Pi 5. Safe to re-run; keeps an existing config.
 #
 #   sudo ./install_updater.sh
-#   sudo ./install_updater.sh --branch deploy/polly --user pi --github-token-file ~/gh_token
+#   sudo ./install_updater.sh --branch deploy/polly --user pi
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO_DIR="$(cd ../.. && pwd)"
@@ -10,7 +10,6 @@ REPO_DIR="$(cd ../.. && pwd)"
 BRANCH="deploy/polly"
 APP_USER="${SUDO_USER:-}"
 REMOTE_URL="https://github.com/emricht32/SquawkersMccaw.git"
-TOKEN_FILE=""
 PREFIX=""
 
 usage() {
@@ -20,7 +19,6 @@ Options:
   --branch NAME              Branch the Pi installs at boot (default $BRANCH)
   --user NAME                App user that owns the checkout + venv (default: the sudo user)
   --remote-url URL           Repo to pull from (default $REMOTE_URL)
-  --github-token-file PATH   Fine-grained token (this repo, "Commit statuses: write") for ✅/❌ on commits
   --prefix DIR               Test only: install under DIR, skip systemctl
 EOF
 }
@@ -30,7 +28,6 @@ while [[ $# -gt 0 ]]; do
         --branch) BRANCH="$2"; shift 2 ;;
         --user) APP_USER="$2"; shift 2 ;;
         --remote-url) REMOTE_URL="$2"; shift 2 ;;
-        --github-token-file) TOKEN_FILE="$2"; shift 2 ;;
         --prefix) PREFIX="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
@@ -73,15 +70,9 @@ EOF
     chmod 0600 "$ETC/update.conf"
 fi
 
-if [[ -n "$TOKEN_FILE" ]]; then
-    echo "== GitHub token -> $ETC/github_token"
-    install -m 0600 "$TOKEN_FILE" "$ETC/github_token"
-fi
-
 # Re-assert ownership/modes on every run, in case an earlier edit loosened them.
 chmod 0700 "$ETC"
 chmod 0600 "$ETC/update.conf"
-[[ -f "$ETC/github_token" ]] && chmod 0600 "$ETC/github_token"
 if [[ -z "$PREFIX" ]]; then
     chown -R root:root "$ETC"
 fi

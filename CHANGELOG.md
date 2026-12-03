@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
+## Unreleased
+### Removed
+- **GitHub commit statuses.** The updater no longer posts ✅/❌ to GitHub, so no bird needs a token and the same setup works for any number of birds. Removed: the `github_*` / `status_context` config keys (old configs still load; the keys are ignored), the retry queue (`unposted`), and `install_updater.sh --github-token-file`. Polly's spoken line is the result signal; details stay in `birdpi-update status` and journald.
+
+### Added
+- Polly also speaks when an update is waiting for a second reboot ("An update is waiting. Reboot me again to install it.") and when a fresh update is unhealthy with nothing to roll back to.
+
 ## 0.15.1 - 2026-12-02
 Fixes from the re-audit of 0.15.0 (DEV-23). **0.15.0 should not be installed.**
 
