@@ -11,12 +11,13 @@ New ideas go to **Inbox**, never into the active task.
 ## Board
 
 ### In Progress
-- **Setup session** (Pi 5 "Polly", ssh polly@10.0.0.39) — checklist below. Status 2026-12-03:
-  - Done: updater installed, baseline `6dc8a18` healthy, headless reboot OK (Wi-Fi was fine; IP changed .40 → .39, add a DHCP reservation). **First real update: v0.16.0 installed at boot** (HEAD `042082c`).
-  - Audio: solo Polly uses no LMS. Mic `plughw:CARD=Device,DEV=0` (C-Media, USB port 1), speaker `plughw:CARD=Device_1,DEV=0` (SSS, USB port 2); names stayed the same after a reboot. `say` heard on the speaker. Adult/roast mode ON (operator decision).
+- _(none)_
+
+### Paused (by choice, 2026-12-03)
+- **Polly OTA (Milestone A)** — paused after step 8. Working on Polly (Pi 5, ssh polly@10.0.0.39): updater installed, offline-safe boot, real update installed at boot and announced ("Update installed."). `deploy/polly` = `77e169c` (good; Polly runs `6f9be52`, so her next reboot installs this backlog-only update). The broken test commit `fca954d` was pushed only to `deploy/polly` and removed again (force push); it was never installed.
+  - Not done (step 9 / DEV-13): offline boot test, broken-commit rollback test on the real Pi. Until then, rollback is tested on the Mac only.
+  - Audio: solo Polly uses no LMS. Mic `plughw:CARD=Device,DEV=0` (C-Media, USB port 1), speaker `plughw:CARD=Device_1,DEV=0` (SSS, USB port 2); names stayed the same after a reboot. Adult/roast mode ON (operator decision). Add a DHCP reservation (IP changed .40 → .39).
   - Found + fixed: tracked `friends/self/profile.json` edited on the Pi blocked updates → untracked in v0.16.0. Health check doesn't play sound, so a silent Polly still passes (see Inbox).
-  - Next: harmless commit → reboot → hear "Update installed." (step 8), then step 9.
-  - **Step 8 passed 2026-12-03:** `6f9be52` pushed to `deploy/polly`, reboot, Polly said "Update installed.", status agrees. Next: step 9 (offline boot + broken commit `deploy/polly`-only → rollback).
 
 ### Ready (max 3)
 1. **DEV-24** — Optionally re-audit once more with the second model. v0.14.0 and v0.15.0 must not be installed.
@@ -137,9 +138,9 @@ Legend: `[ ]` not done · `[x]` done · P0 foundation · P1 enabling · P2 enter
 - [x] DEV-08 Updater, boot-time apply + post-boot health check (30) — `boot` (detached checkout, resumes after power cut) + `verify` (wait ≤120 s, then 20 s settle with no restarts)
 - [x] DEV-09 Update logging (20) — last 20 runs in `state.json` `history` + journald stdout
 - [x] DEV-10 Rollback + bad-commit memo (45) — boot step failure reverts before the app starts; failed `verify` reverts, restarts, re-verifies
-- [ ] DEV-11 Setup session: install updater + timer on the Pi, dry-run, then one real update (20) — **last SSH**
+- [x] DEV-11 Setup session: install updater on the Pi, dry-run, then one real update (20) — done 2026-12-03 on Polly (v0.16.0 and `6f9be52` installed at boot, "Update installed." heard)
 - [x] DEV-12 Boot units + `install_updater.sh` (30) — `systemd/birdpi-update.service` (oneshot, Before app) + `birdpi-update-verify.service` (Type=exec, After app); installer has `--prefix` for tests
-- [ ] DEV-13 End-to-end test from the Mac while on VPN: push good commit + reboot, push broken commit + reboot (expect rollback), reboot with network unplugged (expect current release boots) (20)
+- [ ] DEV-13 End-to-end test from the Mac while on VPN: push good commit + reboot, push broken commit + reboot (expect rollback), reboot with network unplugged (expect current release boots) (20) — good-commit part done 2026-12-03; offline + rollback parts **paused** (checklist step 9)
 - [x] ~~DEV-14 NEW: GitHub commit status on the deployed SHA~~ — removed: not needed, needs a token per bird, doesn't scale past one bird
 - [x] DEV-15 NEW: Polly announces the update result (20) — via new `birdpi_bridge.py say` (LMS player + beak + song gate). No prerecorded WAV fallback: squeezelite owns the audio device
 - [x] DEV-17 NEW: Independent audit of Milestone A by a second model (30) — 6 High, 4 Medium, 1 Low; triaged into DEV-19..22
@@ -227,3 +228,4 @@ Legend: `[ ]` not done · `[x]` done · P0 foundation · P1 enabling · P2 enter
 | 2026-12-02 | DEV-12, DEV-14, DEV-15 | Mac only: unit files parsed (ordering, types, ExecStart); installer run with `--prefix` (files, 0600 config/token, config kept on re-run, refuses root/no user); GitHub status mapping + POST to local fake API (auth header, 140-char cap, 401 doesn't leak token, no token = skip); announcement mapping; end-to-end boot→verify via `main()` (pending→success, "Update installed.", blocked reported, notify failures = warnings only); bridge `say` (Polly voice, gate respected, no play recorded). Full suite 162/162. **`systemd-analyze verify` and real install not run (no Linux).** |
 | 2026-12-02 | DEV-17 | Second-model audit: 162/162 reproduced on Py 3.13, files parse under 3.11 grammar, `bash -n` OK. Verdict: don't install v0.14.0. Triage above; fixes in DEV-19..22. |
 | 2026-12-02 | DEV-19..22 | Mac only. Updater rewritten (code-only). Tests per audit scenario: one-write apply (asserted on the write sequence), power cut mid-install / after checkout / mid-revert, revert never reapplies bad, failed stop/checkout/start = `rollback-failed` + resumed at boot, SHA-bound `pending_verify`, baseline init, `bad` kept when both unhealthy, collisions protect ignored files, settle polled, status retry queue, token never echoed, `check` locked, installer re-asserts modes; bridge `say` via CLI (synced → exit 2, song playing → exit 3, no stop/play sent); `sync_partners` fails closed. Full suite 158/158; 3.11 grammar; `bash -n`. **Not yet on a Pi.** |
+| 2026-12-03 | DEV-11 | **On Polly (Pi 5).** Updater installed; baseline verify healthy; headless reboot `up-to-date` + healthy; v0.16.0 and `6f9be52` installed at boot from `deploy/polly`; Polly said "Update installed." and status agreed. Also: solo Polly without LMS, `--mic`/`--speaker` set, adult mode on. Offline + rollback tests (DEV-13) paused by choice. |
