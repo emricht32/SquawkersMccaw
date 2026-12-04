@@ -16,6 +16,7 @@ New ideas go to **Inbox**, never into the active task.
   - Audio: solo Polly uses no LMS. Mic `plughw:CARD=Device,DEV=0` (C-Media, USB port 1), speaker `plughw:CARD=Device_1,DEV=0` (SSS, USB port 2); names stayed the same after a reboot. `say` heard on the speaker. Adult/roast mode ON (operator decision).
   - Found + fixed: tracked `friends/self/profile.json` edited on the Pi blocked updates → untracked in v0.16.0. Health check doesn't play sound, so a silent Polly still passes (see Inbox).
   - Next: harmless commit → reboot → hear "Update installed." (step 8), then step 9.
+  - **Step 8 passed 2026-12-03:** `6f9be52` pushed to `deploy/polly`, reboot, Polly said "Update installed.", status agrees. Next: step 9 (offline boot + broken commit `deploy/polly`-only → rollback).
 
 ### Ready (max 3)
 1. **DEV-24** — Optionally re-audit once more with the second model. v0.14.0 and v0.15.0 must not be installed.
