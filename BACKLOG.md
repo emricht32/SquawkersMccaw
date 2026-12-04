@@ -11,7 +11,7 @@ New ideas go to **Inbox**, never into the active task.
 ## Board
 
 ### In Progress
-- _(none)_
+- **VIS-01 Face recognition on Polly (AI camera)** — code done 2026-12-03 (Mac-tested: 181 starter + 12 vision tests; setup stubbed). **Awaiting Pi:** `--vision` setup, enroll, roast by name. Recognized people = roast listeners; closest face named; vision down = roast without name. Consent check removed (private birds).
 
 ### Paused (by choice, 2026-12-03)
 - **Polly OTA (Milestone A)** — paused after step 8. Working on Polly (Pi 5, ssh polly@10.0.0.39): updater installed, offline-safe boot, real update installed at boot and announced ("Update installed."). `deploy/polly` = `77e169c` (good; Polly runs `6f9be52`, so her next reboot installs this backlog-only update). The broken test commit `fca954d` was pushed only to `deploy/polly` and removed again (force push); it was never installed.
