@@ -16,7 +16,7 @@ New ideas go to **Inbox**, never into the active task.
 ### Paused (by choice, 2026-12-03)
 - **Polly OTA (Milestone A)** — paused after step 8. Working on Polly (Pi 5, ssh polly@10.0.0.39): updater installed, offline-safe boot, real update installed at boot and announced ("Update installed."). `deploy/polly` = `77e169c` (good; Polly runs `6f9be52`, so her next reboot installs this backlog-only update). The broken test commit `fca954d` was pushed only to `deploy/polly` and removed again (force push); it was never installed.
   - Not done (step 9 / DEV-13): offline boot test, broken-commit rollback test on the real Pi. Until then, rollback is tested on the Mac only.
-  - Audio: solo Polly uses no LMS. Mic `plughw:CARD=Device,DEV=0` (C-Media, USB port 1), speaker `plughw:CARD=Device_1,DEV=0` (SSS, USB port 2); names stayed the same after a reboot. Adult/roast mode ON (operator decision). Add a DHCP reservation (IP changed .40 → .39).
+  - Audio: solo Polly uses no LMS. Mic `plughw:CARD=Device,DEV=0` (C-Media, USB port 1), speaker `plughw:CARD=Device_1,DEV=0` (SSS, USB port 2); names stayed the same after a reboot. Adult/roast mode ON (operator decision). No DHCP reservation (skipped by choice): Polly's IP can change (it went .40 → .39), so use `ssh polly@birdpi.local` or check the router for her current address.
   - Found + fixed: tracked `friends/self/profile.json` edited on the Pi blocked updates → untracked in v0.16.0. Health check doesn't play sound, so a silent Polly still passes (see Inbox).
 
 ### Ready (max 3)
