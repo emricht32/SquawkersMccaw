@@ -1,10 +1,12 @@
 import json
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from song_requests import SongCatalog, find_lms_track, request_song
 from voice_intents import parse_intent
-from voice_service import VoiceService
+from voice_service import VoiceService, vision_people
 
 SONGS = json.loads((Path(__file__).resolve().parents[3] / 'config_multi_song_with_triggers.json').read_text())['songs']
 
@@ -122,8 +124,14 @@ class FakeClock:
 class VoiceServiceTest(unittest.TestCase):
     def make(self, count=4, adult=True, **kw):
         self.roasts, self.songs, self.clock = [], [], FakeClock()
+        self.roast_calls = []
         cfg = {'bird_count': count, 'voice': {'adult_mode': adult, 'cooldown_s': 3}}
-        return VoiceService(cfg, catalog(), roast_fn=lambda tags: self.roasts.append(tags) or {'played': True},
+
+        def roast(tags, listeners, address):
+            self.roasts.append(tags)
+            self.roast_calls.append((tags, listeners, address))
+            return {'played': True}
+        return VoiceService(cfg, catalog(), roast_fn=roast,
                             song_fn=lambda song: self.songs.append(song['name']) or {'action': 'playing'},
                             spawn=lambda fn: fn(), clock=self.clock, **kw)
 
@@ -175,6 +183,49 @@ class VoiceServiceTest(unittest.TestCase):
 
     def test_chatter_is_ignored(self):
         self.assertIsNone(self.make().handle('what a nice party'))
+
+    def test_roast_uses_who_the_camera_sees(self):
+        svc = self.make(vision_fn=lambda: (['jon', 'sam'], 'Jon'))
+        svc.handle('hey polly roast me')
+        self.assertEqual(self.roast_calls, [('adult_mode,roast_request', ['jon', 'sam'], 'Jon')])
+
+    def test_vision_off_by_default(self):
+        svc = self.make()
+        svc.handle('hey polly roast me')
+        self.assertEqual(self.roast_calls[0][1:], ([], None))
+
+
+class VisionClientTest(unittest.TestCase):
+    def serve(self, payload, status=200):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = payload.encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f'http://127.0.0.1:{server.server_port}'
+
+    def test_people_and_closest_name(self):
+        url = self.serve(json.dumps({'people': [{'person_id': 'jon', 'display_name': 'Jon'},
+                                                {'person_id': 'sam', 'display_name': 'Sam'}], 'closest': 'sam'}))
+        self.assertEqual(vision_people(url), (['jon', 'sam'], 'Sam'))
+
+    def test_unknown_closest_face_gets_no_name(self):
+        url = self.serve(json.dumps({'people': [{'person_id': 'jon', 'display_name': 'Jon'}], 'closest': None}))
+        self.assertEqual(vision_people(url), (['jon'], None))
+
+    def test_vision_down_or_garbage_never_blocks_a_roast(self):
+        self.assertEqual(vision_people('http://127.0.0.1:9', timeout=0.5), ([], None))
+        for payload, status in (('not json', 200), ('[]', 200), ('{}', 500)):
+            self.assertEqual(vision_people(self.serve(payload, status)), ([], None), payload)
 
 
 if __name__ == '__main__':

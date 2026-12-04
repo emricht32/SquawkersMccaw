@@ -100,6 +100,9 @@ New ideas go to **Inbox**, never into the active task.
 - Pull TST-10 forward: → next after the audit fixes.
 - If Polly can't speak (TTS down), there is no remote signal; the result is only in `birdpi-update status` / journald. A per-bird signal that scales (e.g. LED pattern) could come later.
 - Health check can't tell that Polly is silent (wrong/missing speaker passed as healthy on 2026-12-03). Possible check: `aplay` on the configured device opens it OK (no sound needed).
+- Vision and the updater: `birdpi-vision` isn't in the updater's health check or rollback restart list (only `birdpi-tts`/`birdpi-voice`), so a broken vision change isn't caught or rolled back by itself. Add it once vision is proven on the Pi.
+- Vision: the AI camera's on-sensor person detection (IMX500) isn't used yet; faces are found on the CPU at 3 fps. Use the IMX500 to wake face matching only when a person is in view, if CPU/heat matters.
+- Vision: greet known people on arrival (needs Polly greeting lines; the library has none).
 - Later: make deps/catalog/music updates reversible (per-release venv, transactional catalog) so they can move back from "manual" to automatic.
 - Pre-deploy check on the Mac: run unit tests before `git push origin HEAD:deploy/polly` (git alias or a tiny script; only if it's actually forgotten).
 - Voice admin later reuses the updater: "Polly, what version are you?" / "check for updates" → existing `voice_intents` → `systemctl start birdpi-update`.

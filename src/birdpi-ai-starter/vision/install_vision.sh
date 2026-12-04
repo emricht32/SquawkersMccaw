@@ -12,7 +12,7 @@ from pathlib import Path
 for filename, minimum in [('face_detection_yunet_2023mar.onnx',100000),('face_recognition_sface_2021dec.onnx',1000000)]:
     p = Path('vision/models') / filename
     if p.stat().st_size < minimum or p.read_bytes()[:40].startswith(b'version https://git-lfs'):
-        raise SystemExit(f'Incomplete model download: {p}; see README_V9.md')
+        raise SystemExit(f'Incomplete model download: {p}; delete it and re-run vision/install_vision.sh')
 print('Downloaded both OpenCV models')
 PY
 printf '\nReboot if this is your first time installing imx500-all.\n'

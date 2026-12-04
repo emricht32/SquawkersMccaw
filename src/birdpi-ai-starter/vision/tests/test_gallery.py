@@ -24,16 +24,17 @@ class GalleryTests(unittest.TestCase):
     def test_empty_gallery(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(load_gallery(Path(d)/'absent.json'), {})
-    def test_enrollment_consent(self):
+    def test_enrollment_uses_profile_name_or_folder_name(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d); (root/'friends'/'alex').mkdir(parents=True)
-            p=root/'friends'/'alex'
-            (p/'profile.json').write_text(json.dumps({'display_name':'Alex','consent_to_recognition':False}))
-            (p/'a.jpg').write_bytes(b'fake')
+            root=Path(d)
+            for pid in ('alex','sam'):
+                (root/'friends'/pid).mkdir(parents=True)
+                (root/'friends'/pid/'a.jpg').write_bytes(b'fake')
+            (root/'friends'/'alex'/'profile.json').write_text(json.dumps({'display_name':'Alex'}))
             out=root/'gallery.json'
-            self.assertEqual(enroll_folder(FakeEngine(),root/'friends',out)['enrolled'], {})
-            (p/'profile.json').write_text(json.dumps({'display_name':'Alex','consent_to_recognition':True}))
-            self.assertEqual(enroll_folder(FakeEngine(),root/'friends',out)['enrolled'], {'alex':1})
-            self.assertEqual(len(load_gallery(out)['alex']['embeddings']),1)
+            self.assertEqual(enroll_folder(FakeEngine(),root/'friends',out)['enrolled'], {'alex':1,'sam':1})
+            gallery=load_gallery(out)
+            self.assertEqual((gallery['alex']['display_name'],gallery['sam']['display_name']),('Alex','sam'))
+            self.assertEqual(len(gallery['alex']['embeddings']),1)
 
 if __name__=='__main__': unittest.main()

@@ -1,4 +1,4 @@
-"""Local, opt-in OpenCV YuNet/SFace recognition. No network or identity guesses."""
+"""Local OpenCV YuNet/SFace face recognition for Polly's private friends list. No network."""
 import json
 import re
 from pathlib import Path
@@ -97,8 +97,8 @@ def load_gallery(path):
     return raw['people']
 
 
-def enroll_folder(engine, source, output, *, consent_required=True):
-    """Build from image folders. Only opted-in profiles are included."""
+def enroll_folder(engine, source, output):
+    """Build the gallery from friends/<person_id>/ photo folders (profile.json is optional)."""
     source, output = Path(source), Path(output)
     if not source.is_dir():
         raise FileNotFoundError(source)
@@ -110,13 +110,7 @@ def enroll_folder(engine, source, output, *, consent_required=True):
             issues.append(f'{folder.name}: {exc}')
             continue
         metadata_file = folder / 'profile.json'
-        if not metadata_file.is_file():
-            issues.append(f'{pid}: missing profile.json, skipped')
-            continue
-        profile = json.loads(metadata_file.read_text(encoding='utf-8'))
-        if consent_required and profile.get('consent_to_recognition') is not True:
-            issues.append(f'{pid}: consent_to_recognition not true, skipped')
-            continue
+        profile = json.loads(metadata_file.read_text(encoding='utf-8')) if metadata_file.is_file() else {}
         embeddings = []
         for image_file in sorted(folder.iterdir()):
             if image_file.is_symlink() or image_file.suffix.lower() not in IMAGE_SUFFIXES:

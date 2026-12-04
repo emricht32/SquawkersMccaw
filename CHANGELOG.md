@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. Follow semantic versioning: MAJOR.MINOR.PATCH.
 
+## Unreleased
+### Added
+- **Face recognition with the AI camera.** `pi5_setup.sh --vision` installs it and adds the `birdpi-vision` service (camera + `127.0.0.1:8090`). On "roast me", the voice service asks who is there: recognized people become the roast's listeners (no repeat jokes per person) and the closest recognized face is roasted by name. Vision being down never blocks a roast.
+- `vision_cli.py add <id> --name <Name>` photographs someone with Polly's camera through the running service; `vision_cli.py enroll` rebuilds from photos copied into `friends/<id>/`.
+- `birdpi_bridge.py roast --address NAME` for testing.
+
+### Changed
+- Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.
+
 ## 0.16.0 - 2026-12-03
 ### Changed
 - **`friends/self/profile.json` is no longer tracked** (it was already in `.gitignore`). The template is now `friends/self/profile.example.json`. A local edit to the tracked file blocked every Polly update.

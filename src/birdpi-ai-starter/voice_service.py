@@ -5,7 +5,9 @@
   "Hey José, play a song" / "José play Wellerman"                    -> José song via LMS
 
 Runs on Polly's host with a USB mic. Roasts go through birdpi_bridge (role checks,
-song/roast queue gate, LMS audio + beak). Songs are started on the LMS song player,
+song/roast queue gate, LMS audio + beak). With vision enabled, Polly asks the camera
+who is there: they become the roast's listeners (no repeat jokes) and the closest
+recognized face is roasted by name. Songs are started on the LMS song player,
 so bird_daemon animates them as usual. Use --console to type transcripts instead.
 """
 import argparse
@@ -16,6 +18,7 @@ import queue
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import birdpi_bridge
@@ -35,14 +38,37 @@ def _spawn(fn):
     threading.Thread(target=fn, daemon=True).start()
 
 
+def vision_people(url, timeout=1.0):
+    """(person ids present, name of the closest recognized face) from the vision service.
+
+    Empty when the service is down, so a camera problem never blocks a roast.
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url.rstrip('/') + '/api/vision/people', timeout=timeout) as resp:
+            data = json.load(resp)
+        people = [p for p in data.get('people') or [] if p.get('person_id')]
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        log.warning('Vision unavailable at %s: %s', url, exc)
+        return [], None
+    names = {p['person_id']: p.get('display_name') for p in people}
+    return list(names), names.get(data.get('closest'))
+
+
 class VoiceService:
-    def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic):
+    def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
+                 vision_fn=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
         self.catalog = catalog
         self.roast_fn = roast_fn or self._default_roast
         self.song_fn = song_fn or self._default_song
+        vision = cfg.get('vision', {})
+        if vision_fn is None:
+            url = vision.get('url', 'http://127.0.0.1:8090')
+            vision_fn = (lambda: vision_people(url)) if vision.get('enabled') is True else (lambda: ([], None))
+        self.vision_fn = vision_fn
         self.spawn = spawn
         self.clock = clock
         self.cooldown_s = float(self.voice.get('cooldown_s', 3.0))
@@ -74,8 +100,10 @@ class VoiceService:
 
         def run():
             try:
-                result = self.roast_fn(tags)
-                log.info('Roast result: played=%s reason=%s', result.get('played'), result.get('reason'))
+                listeners, address = self.vision_fn()
+                result = self.roast_fn(tags, listeners, address)
+                log.info('Roast result: played=%s reason=%s listeners=%s addressed=%s',
+                         result.get('played'), result.get('reason'), listeners, address)
             except Exception:
                 log.exception('Roast failed')
             finally:
@@ -94,10 +122,10 @@ class VoiceService:
         self.catalog.last = song
         return {'song': self.catalog.title(song), 'random': intent.song is None, **result}
 
-    def _default_roast(self, tags):
+    def _default_roast(self, tags, listeners, address):
         session = 'voice-' + time.strftime('%Y%m%d')
-        return birdpi_bridge.play_roast(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), tags, [], session,
-                                        self.voice.get('tts_url', 'http://127.0.0.1:8081'))
+        return birdpi_bridge.play_roast(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), tags, listeners, session,
+                                        self.voice.get('tts_url', 'http://127.0.0.1:8081'), address)
 
     def _default_song(self, song):
         lms_cfg = self.cfg.get('lms', {})
@@ -145,8 +173,9 @@ def main():
                'heartbeat_file': str(BASE_DIR / 'data' / 'voice.heartbeat')}
         Listener(stt, events).start()
 
-    log.info('Voice service ready: %d birds, adult_mode=%s, %d songs',
-             cfg['bird_count'], cfg.get('voice', {}).get('adult_mode') is True, len(service.catalog.songs))
+    log.info('Voice service ready: %d birds, adult_mode=%s, vision=%s, %d songs',
+             cfg['bird_count'], cfg.get('voice', {}).get('adult_mode') is True,
+             cfg.get('vision', {}).get('enabled') is True, len(service.catalog.songs))
     while True:
         kind, text = events.get()
         if kind == 'eof':

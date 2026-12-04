@@ -32,6 +32,24 @@ Re-run `pi5_setup.sh` with new `--mic`/`--speaker` values when:
 - you plug in a different mic or speaker, or
 - the card names change. Two generic USB audio devices are named `Device` and `Device_1` in the order Linux finds them, so the names can swap after a reboot. Compare `cat /proc/asound/cards` before and after a reboot.
 
+## Face recognition (AI camera)
+
+With the AI camera, Polly knows who she is roasting:
+- **Roast by name:** the closest recognized face is addressed first ("Jon, nice shirt..."). If the closest face is a stranger, no name is used.
+- **No repeat jokes:** everyone she recognizes counts as a listener, so the same person never hears the same joke family twice.
+
+It doesn't change *when* she roasts: that still needs adult mode plus "roast me" or an insult. If the camera or vision service is down, roasts still work, just without names.
+
+Setup: `./pi5_setup.sh --birds 1 --vision` (plus your usual `--mic`/`--speaker`/`--adult-mode`). It installs `imx500-all`, `python3-picamera2` and `python3-opencv`, downloads the YuNet/SFace face models, sets `vision.enabled` in `config/birdpi_topology.local.json`, and adds the `birdpi-vision` service. That service owns the camera, runs on system Python and serves `127.0.0.1:8090`. Reboot once after the first install.
+
+Adding people (private; nothing leaves the Pi, and photos and the gallery are git-ignored):
+- **With Polly's camera:** stand in front of her and run `python3 vision/vision_cli.py add jon --name Jon` (takes 5 photos, turn your head a little).
+- **From photos:** copy photos with one face each into `friends/jon/`, optionally add `friends/jon/profile.json` with `{"display_name": "Jon"}`, then `python3 vision/vision_cli.py enroll`.
+
+Check it: `curl -s localhost:8090/api/vision/people` lists who is seen (`closest` is who gets named). For a live picture, run `ssh -L 8090:127.0.0.1:8090 polly@birdpi.local` and open http://localhost:8090. If strangers get names, raise `--threshold` (default 0.42) on `vision_cli.py live` in the `birdpi-vision` unit.
+
+Tests (Mac, no camera): `cd vision/tests && python3 -m unittest test_gallery test_vision_server`.
+
 ## Quick run
 
 ```sh

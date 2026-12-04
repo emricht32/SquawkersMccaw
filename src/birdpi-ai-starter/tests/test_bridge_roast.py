@@ -106,6 +106,19 @@ class BridgeRoastTest(unittest.TestCase):
         self.assertTrue(gate.released)
         self.assertEqual(self.plays(), 0)
 
+    def test_roast_by_name_and_listeners_recorded(self):
+        result = birdpi_bridge.roast(4, self.db, 'adult_mode,direct_insult', ['jon'], 's1', 'http://x', True,
+                                     Gate(), Performer(), 0.0, 'Jon')
+        self.assertEqual(self.render.call_args.args[2], 'Jon, nice shirt, did it come free with the haircut?')
+        self.assertEqual(result['addressed'], 'Jon')
+        heard = chirp_engine.connect(self.db).execute('SELECT listener_id FROM listeners').fetchall()
+        self.assertEqual([r[0] for r in heard], ['jon'])
+
+    def test_addressed_keeps_casing_that_matters(self):
+        self.assertEqual(birdpi_bridge.addressed(None, 'Nice.'), 'Nice.')
+        self.assertEqual(birdpi_bridge.addressed('Jon', "I can't."), "Jon, I can't.")
+        self.assertEqual(birdpi_bridge.addressed('Jon', 'OK then.'), 'Jon, OK then.')
+
     def test_invalid_topologies_rejected(self):
         for n in (0, 2, 3, 6):
             with self.assertRaises(RoutingError):

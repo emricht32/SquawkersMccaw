@@ -98,8 +98,17 @@ def _perform_exclusive(gate, performer, wav, ranges, duration, max_wait_s):
             gate.release()
 
 
+def addressed(name, text):
+    """'Jon, nice shirt...' when Polly knows who she is roasting."""
+    if not name:
+        return text
+    if text[:1].isupper() and text[1:2].islower():
+        text = text[0].lower() + text[1:]
+    return f'{name}, {text}'
+
+
 def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=None, performer=None,
-          max_wait_s=0.0):
+          max_wait_s=0.0, address=None):
     target=route(count,'polly','comedy')
     tagset={s.strip() for s in tags.split(',') if s.strip()}
     # Note: adult_mode and a challenge are OPERATOR-provided, not auto-enabled here.
@@ -113,11 +122,11 @@ def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=No
     if not play:
         return {'selected':ch,'route':vars(target),'audio_cues':None,'recorded':False,'played':False}
     # Synthesize before taking the gate so a slow Piper call never holds the shared bird.
-    wav,meta,key=chirp_engine.render(db,'polly',ch['text'],tts_url,ch['id'])
+    wav,meta,key=chirp_engine.render(db,'polly',addressed(address,ch['text']),tts_url,ch['id'])
     cues={'duration':meta.get('duration'),'singing_ranges':meta.get('singing_ranges',[]),
           'voice_model':meta.get('voice_model'),'speaker_id':meta.get('speaker_id'),'cache_key':key}
     result={'selected':ch,'route':vars(target),'audio_cues':cues,'recorded':False,'played':False,
-            'gate':gate.kind}
+            'gate':gate.kind,'addressed':address}
     perf=_perform_exclusive(gate,performer,wav,cues['singing_ranges'],cues['duration'],max_wait_s)
     if perf is None:
         result['reason']='song_playing'
@@ -132,13 +141,13 @@ def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=No
     return result
 
 
-def play_roast(cfg, db_path, tags, listeners, session, tts_url):
+def play_roast(cfg, db_path, tags, listeners, session, tts_url, address=None):
     count=cfg['bird_count']
     sink,polly_id=build_sink(cfg)
     gate=build_gate(count,cfg.get('lms'),exclude_ids=[polly_id] if polly_id else [])
     performer=build_performer(cfg,sink)
     return roast(count,db_path,tags,listeners,session,tts_url,True,gate,performer,
-                 float(cfg.get('queue',{}).get('polly_max_wait_s',300)))
+                 float(cfg.get('queue',{}).get('polly_max_wait_s',300)),address)
 
 
 def say(text, db_path, tts_url, performer, others_playing=lambda: [], max_wait_s=0.0,
@@ -183,7 +192,7 @@ def main(argv=None):
     sub=p.add_subparsers(dest='action',required=True)
     sub.add_parser('status')
     sub.add_parser('song-route')
-    a=sub.add_parser('roast');a.add_argument('--tags',required=True);a.add_argument('--listeners',default='');a.add_argument('--session',default='demo');a.add_argument('--play',action='store_true');a.add_argument('--tts-url',default='http://127.0.0.1:8081')
+    a=sub.add_parser('roast');a.add_argument('--tags',required=True);a.add_argument('--listeners',default='');a.add_argument('--session',default='demo');a.add_argument('--play',action='store_true');a.add_argument('--tts-url',default='http://127.0.0.1:8081');a.add_argument('--address',help='Name Polly says first, e.g. Jon')
     s=sub.add_parser('say');s.add_argument('--text',required=True);s.add_argument('--tts-url',default='http://127.0.0.1:8081');s.add_argument('--max-wait',type=float,default=30.0)
     args=p.parse_args(argv)
     try:
@@ -207,7 +216,7 @@ def main(argv=None):
             Path(args.db).parent.mkdir(parents=True,exist_ok=True)
             listeners=[s.strip() for s in args.listeners.split(',') if s.strip()]
             if args.play:
-                result=play_roast(cfg,args.db,args.tags,listeners,args.session,args.tts_url)
+                result=play_roast(cfg,args.db,args.tags,listeners,args.session,args.tts_url,args.address)
             else:
                 result=roast(count,args.db,args.tags,listeners,args.session,args.tts_url)
         print(json.dumps(result,ensure_ascii=False,indent=2))

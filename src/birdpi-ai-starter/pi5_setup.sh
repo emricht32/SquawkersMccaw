@@ -2,6 +2,7 @@
 # BirdPi Pi 5 setup: Piper + voice triggers; with 5 birds also LMS + Polly's Squeezelite player.
 #
 #   ./pi5_setup.sh --birds 1 --adult-mode          # solo Polly: speaks straight to ALSA, no LMS
+#   ./pi5_setup.sh --birds 1 --vision              # + AI camera: roasts people by name
 #   ./pi5_setup.sh --birds 5 --lms-deb ~/lyrionmusicserver_9.1.1_arm.deb --set-hostname
 #
 # Safe to re-run: it only installs what is missing and re-syncs music + config.
@@ -18,6 +19,7 @@ ADULT_MODE=""
 SONG_PLAYER=""
 MIC_DEVICE=""
 SPEAKER_DEVICE=""
+VISION=0
 MUSIC_DIR="/srv/birdpi/music"
 VOSK_MODEL="vosk-model-small-en-us-0.15"
 
@@ -35,6 +37,8 @@ Options:
   --mic DEVICE           ALSA capture device for voice (default: ALSA default)
   --speaker DEVICE       ALSA playback device for Polly with --birds 1, e.g. plughw:CARD=X,DEV=0
                          (default: ALSA default, which is HDMI on a Pi 5)
+  --vision               AI camera face recognition: installs it, adds the birdpi-vision service,
+                         and Polly roasts recognized people by name
 EOF
 }
 
@@ -48,6 +52,7 @@ while [[ $# -gt 0 ]]; do
         --song-player) SONG_PLAYER="$2"; shift 2 ;;
         --mic) MIC_DEVICE="$2"; shift 2 ;;
         --speaker) SPEAKER_DEVICE="$2"; shift 2 ;;
+        --vision) VISION=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
     esac
@@ -123,9 +128,14 @@ fi
 mkdir -p data
 .venv/bin/python chirp_engine.py import libraries/birdpi_comedy_library.json
 
+if [[ "$VISION" == "1" ]]; then
+    echo "== vision: AI camera packages + face models"
+    sh vision/install_vision.sh
+fi
+
 echo "== per-device config -> config/birdpi_topology.local.json"
 BIRDS="$BIRDS" ADULT_MODE="$ADULT_MODE" SONG_PLAYER="$SONG_PLAYER" MIC_DEVICE="$MIC_DEVICE" AUDIO_OUTPUT="$AUDIO_OUTPUT" \
-SPEAKER_DEVICE="$SPEAKER_DEVICE" .venv/bin/python - <<'EOF'
+SPEAKER_DEVICE="$SPEAKER_DEVICE" VISION="$VISION" .venv/bin/python - <<'EOF'
 import json, os
 from pathlib import Path
 local = Path('config/birdpi_topology.local.json')
@@ -141,8 +151,11 @@ if os.environ['MIC_DEVICE']:
     cfg.setdefault('voice', {})['mic_device'] = os.environ['MIC_DEVICE']
 if os.environ['SPEAKER_DEVICE']:
     cfg['audio']['aplay_device'] = os.environ['SPEAKER_DEVICE']
+if os.environ['VISION'] == '1':
+    cfg.setdefault('vision', {}).update(enabled=True)
+    cfg['vision'].setdefault('url', 'http://127.0.0.1:8090')
 local.write_text(json.dumps(cfg, indent=2) + '\n')
-print(json.dumps({k: cfg.get(k) for k in ('bird_count', 'audio', 'lms', 'voice')}, indent=2))
+print(json.dumps({k: cfg.get(k) for k in ('bird_count', 'audio', 'lms', 'voice', 'vision')}, indent=2))
 EOF
 
 write_unit() {
@@ -217,11 +230,35 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
+if [[ "$VISION" == "1" ]]; then
+    # System python: Picamera2 and OpenCV come from apt. After the updater so it runs the checked-out code.
+    write_unit birdpi-vision <<EOF
+[Unit]
+Description=BirdPi vision (AI camera face recognition)
+After=birdpi-update.service
+
+[Service]
+User=$RUN_USER
+SupplementaryGroups=video
+WorkingDirectory=$STARTER_DIR
+ExecStart=/usr/bin/python3 vision/vision_cli.py live
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
 sudo systemctl daemon-reload
 if [[ "$USE_LMS" == "1" ]]; then
     sudo systemctl enable --now birdpi-squeezelite-polly
 fi
 sudo systemctl enable --now birdpi-tts
+if [[ "$VISION" == "1" ]]; then
+    sudo systemctl enable birdpi-vision
+    sudo systemctl restart birdpi-vision
+fi
 # Restart so a changed unit or config (e.g. audio output, --mic) takes effect on re-runs.
 sudo systemctl enable birdpi-voice
 sudo systemctl restart birdpi-voice
@@ -241,6 +278,14 @@ Done (solo Polly, direct ALSA audio). Next:
   2. Hear Polly:                .venv/bin/python birdpi_bridge.py say --text "Testing"
   3. Watch voice triggers:      journalctl -u birdpi-voice -f
 EOF
+    if [[ "$VISION" == "1" ]]; then
+        cat <<EOF
+  4. Vision (reboot first if imx500-all was just installed):
+     add a person:   python3 vision/vision_cli.py add jon --name Jon
+     who is seen:    curl -s localhost:8090/api/vision/people
+     live preview:   ssh -L 8090:127.0.0.1:8090 polly@birdpi.local, then open http://localhost:8090
+EOF
+    fi
     if systemctl is-enabled lyrionmusicserver.service >/dev/null 2>&1; then
         echo "  Solo Polly does not use LMS; to stop it: sudo systemctl disable --now lyrionmusicserver"
     fi

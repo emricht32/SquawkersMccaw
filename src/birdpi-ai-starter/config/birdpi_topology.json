@@ -23,6 +23,10 @@
     "polly_aliases": ["polly", "poly", "pauly", "paulie", "pollie", "polley"],
     "jose_aliases": ["jose", "hosay", "ho say", "hose a"]
   },
+  "vision": {
+    "enabled": false,
+    "url": "http://127.0.0.1:8090"
+  },
   "lms": {
     "host": "birdpi-main.local",
     "cli_port": 9090,
