@@ -33,11 +33,15 @@ def write_heartbeat(path: str, now: float) -> None:
 
 
 class Listener(threading.Thread):
-    """Streams mic audio (arecord) into Vosk and posts ("speech", text) events."""
+    """Streams mic audio (arecord) into Vosk and posts ("speech", text) events.
+
+    With a speaker_model the events are ("speech", text, {"spk": x-vector, "spk_frames": n}).
+    """
 
     def __init__(self, stt_cfg: dict, events: queue.Queue):
         super().__init__(daemon=True, name="listener")
         self.model_path = stt_cfg["vosk_model"]
+        self.speaker_model = stt_cfg.get("speaker_model")
         self.device = stt_cfg.get("device", "default")
         self.min_chars = int(stt_cfg.get("min_chars", 3))
         self.ignore = {w.lower() for w in stt_cfg.get("ignore_phrases", ["the", "huh", "uh", "um"])}
@@ -59,6 +63,9 @@ class Listener(threading.Thread):
 
         SetLogLevel(-1)
         rec = KaldiRecognizer(Model(self.model_path), SAMPLE_RATE)
+        if self.speaker_model:
+            from vosk import SpkModel
+            rec.SetSpkModel(SpkModel(self.speaker_model))
         cmd = ["arecord", "-D", self.device, "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1", "-t", "raw", "-q"]
         last_beat = float("-inf")
         while True:
@@ -82,10 +89,15 @@ class Listener(threading.Thread):
                         rec.Reset()
                         self._reset = False
                     if rec.AcceptWaveform(data):
-                        text = json.loads(rec.Result()).get("text", "").strip()
+                        result = json.loads(rec.Result())
+                        text = result.get("text", "").strip()
                         if len(text) >= self.min_chars and text.lower() not in self.ignore:
                             log.info("STT: %r", text)
-                            self.events.put(("speech", text))
+                            if self.speaker_model:
+                                voice = {"spk": result.get("spk"), "spk_frames": result.get("spk_frames", 0)}
+                                self.events.put(("speech", text, voice))
+                            else:
+                                self.events.put(("speech", text))
             except Exception as e:
                 log.error("Listener error: %s", e)
             finally:

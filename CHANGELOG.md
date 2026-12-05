@@ -7,6 +7,7 @@ All notable changes to this project are documented here. Follow semantic version
 - **Face recognition with the AI camera.** `pi5_setup.sh --vision` installs it and adds the `birdpi-vision` service (camera + `127.0.0.1:8090`). On "roast me", the voice service asks who is there: recognized people become the roast's listeners (no repeat jokes per person) and the closest recognized face is roasted by name. Vision being down never blocks a roast.
 - `vision_cli.py add <id> --name <Name>` photographs someone with Polly's camera through the running service; `vision_cli.py enroll` rebuilds from photos copied into `friends/<id>/`. Group photos are used too: only the face matching the person's single-face photos is learned.
 - `birdpi_bridge.py roast --address NAME` for testing.
+- **Voice recognition: Polly names the person who asked.** With `--vision`, setup also downloads the Vosk speaker model. `voice_id.py enroll <id>` saves voiceprints to `friends/<id>/voice.json`; each "roast me" is matched to a voice and the name is used only if that person's face is in view (unknown, short or out-of-view voices: no name). Without any voiceprints, the closest recognized face is named as before.
 
 ### Changed
 - Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.

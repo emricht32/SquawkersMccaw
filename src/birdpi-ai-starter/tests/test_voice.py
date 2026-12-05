@@ -185,7 +185,7 @@ class VoiceServiceTest(unittest.TestCase):
         self.assertIsNone(self.make().handle('what a nice party'))
 
     def test_roast_uses_who_the_camera_sees(self):
-        svc = self.make(vision_fn=lambda: (['jon', 'sam'], 'Jon'))
+        svc = self.make(vision_fn=lambda: ({'jon': 'Jon', 'sam': 'Sam'}, 'jon'))
         svc.handle('hey polly roast me')
         self.assertEqual(self.roast_calls, [('adult_mode,roast_request', ['jon', 'sam'], 'Jon')])
 
@@ -193,6 +193,54 @@ class VoiceServiceTest(unittest.TestCase):
         svc = self.make()
         svc.handle('hey polly roast me')
         self.assertEqual(self.roast_calls[0][1:], ([], None))
+
+
+VOICE = {'spk': [1.0, 0.0], 'spk_frames': 150}
+
+
+class FakePrints:
+    def __init__(self, speaker, enrolled=('jon', 'sam', 'tom')):
+        self.speaker, self.enrolled = speaker, enrolled
+
+    def load(self):
+        return {pid: [[1.0]] for pid in self.enrolled}
+
+    def identify(self, vector):
+        return self.speaker, {}
+
+
+class SpeakerNamingTest(unittest.TestCase):
+    """Party rules: name the person who asked, only if voice and camera agree."""
+
+    def audience(self, speaker, people, closest='jon', voice=VOICE, **kw):
+        svc = VoiceService({'bird_count': 1, 'voice': {'adult_mode': True}}, catalog(),
+                           vision_fn=lambda: (people, closest), voiceprints=FakePrints(speaker, **kw))
+        return svc.audience(voice)
+
+    def test_speaker_in_view_is_named_even_if_not_closest(self):
+        self.assertEqual(self.audience('sam', {'jon': 'Jon', 'sam': 'Sam'}), (['jon', 'sam'], 'Sam'))
+
+    def test_speaker_out_of_view_is_a_listener_but_not_named(self):
+        self.assertEqual(self.audience('tom', {'jon': 'Jon'}), (['jon', 'tom'], None))
+
+    def test_unknown_voice_names_nobody(self):
+        self.assertEqual(self.audience(None, {'jon': 'Jon', 'sam': 'Sam'}), (['jon', 'sam'], None))
+
+    def test_too_short_to_tell_names_nobody(self):
+        short = {'spk': [1.0, 0.0], 'spk_frames': 40}
+        self.assertEqual(self.audience('jon', {'jon': 'Jon'}, voice=short), (['jon'], None))
+        self.assertEqual(self.audience('jon', {'jon': 'Jon'}, voice=None), (['jon'], None))
+
+    def test_no_voiceprints_falls_back_to_closest_face(self):
+        self.assertEqual(self.audience('sam', {'jon': 'Jon', 'sam': 'Sam'}, enrolled=()), (['jon', 'sam'], 'Jon'))
+
+    def test_roast_gets_the_voice_from_the_listener(self):
+        calls = []
+        svc = VoiceService({'bird_count': 1, 'voice': {'adult_mode': True}}, catalog(),
+                           roast_fn=lambda *a: calls.append(a) or {'played': True}, spawn=lambda fn: fn(),
+                           vision_fn=lambda: ({'jon': 'Jon', 'sam': 'Sam'}, 'jon'), voiceprints=FakePrints('sam'))
+        svc.handle('hey polly roast me', VOICE)
+        self.assertEqual(calls, [('adult_mode,roast_request', ['jon', 'sam'], 'Sam')])
 
 
 class VisionClientTest(unittest.TestCase):
@@ -213,19 +261,19 @@ class VisionClientTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f'http://127.0.0.1:{server.server_port}'
 
-    def test_people_and_closest_name(self):
+    def test_people_and_closest(self):
         url = self.serve(json.dumps({'people': [{'person_id': 'jon', 'display_name': 'Jon'},
                                                 {'person_id': 'sam', 'display_name': 'Sam'}], 'closest': 'sam'}))
-        self.assertEqual(vision_people(url), (['jon', 'sam'], 'Sam'))
+        self.assertEqual(vision_people(url), ({'jon': 'Jon', 'sam': 'Sam'}, 'sam'))
 
-    def test_unknown_closest_face_gets_no_name(self):
+    def test_unknown_closest_face(self):
         url = self.serve(json.dumps({'people': [{'person_id': 'jon', 'display_name': 'Jon'}], 'closest': None}))
-        self.assertEqual(vision_people(url), (['jon'], None))
+        self.assertEqual(vision_people(url), ({'jon': 'Jon'}, None))
 
     def test_vision_down_or_garbage_never_blocks_a_roast(self):
-        self.assertEqual(vision_people('http://127.0.0.1:9', timeout=0.5), ([], None))
+        self.assertEqual(vision_people('http://127.0.0.1:9', timeout=0.5), ({}, None))
         for payload, status in (('not json', 200), ('[]', 200), ('{}', 500)):
-            self.assertEqual(vision_people(self.serve(payload, status)), ([], None), payload)
+            self.assertEqual(vision_people(self.serve(payload, status)), ({}, None), payload)
 
 
 if __name__ == '__main__':

@@ -6,9 +6,10 @@
 
 Runs on Polly's host with a USB mic. Roasts go through birdpi_bridge (role checks,
 song/roast queue gate, LMS audio + beak). With vision enabled, Polly asks the camera
-who is there: they become the roast's listeners (no repeat jokes) and the closest
-recognized face is roasted by name. Songs are started on the LMS song player,
-so bird_daemon animates them as usual. Use --console to type transcripts instead.
+who is there: they become the roast's listeners (no repeat jokes). Who gets named:
+with voiceprints enrolled, the person whose voice it was, and only if their face is in
+view; without voiceprints, the closest recognized face. Songs are started on the LMS
+song player, so bird_daemon animates them as usual. Use --console to type transcripts.
 """
 import argparse
 import json
@@ -25,6 +26,7 @@ import birdpi_bridge
 from birdpi_roles import RoutingError, route
 from lms_gate import GateUnavailable, make_client
 from song_requests import SongCatalog, request_song
+from voice_id import VoicePrints, voiceprint
 from voice_intents import parse_intent
 
 log = logging.getLogger('birdpi.voice')
@@ -39,7 +41,7 @@ def _spawn(fn):
 
 
 def vision_people(url, timeout=1.0):
-    """(person ids present, name of the closest recognized face) from the vision service.
+    """({person_id: display name} in view, person_id of the closest recognized face) from the vision service.
 
     Empty when the service is down, so a camera problem never blocks a roast.
     """
@@ -47,17 +49,16 @@ def vision_people(url, timeout=1.0):
     try:
         with opener.open(url.rstrip('/') + '/api/vision/people', timeout=timeout) as resp:
             data = json.load(resp)
-        people = [p for p in data.get('people') or [] if p.get('person_id')]
+        people = {p['person_id']: p.get('display_name') for p in data.get('people') or [] if p.get('person_id')}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         log.warning('Vision unavailable at %s: %s', url, exc)
-        return [], None
-    names = {p['person_id']: p.get('display_name') for p in people}
-    return list(names), names.get(data.get('closest'))
+        return {}, None
+    return people, data.get('closest')
 
 
 class VoiceService:
     def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
-                 vision_fn=None):
+                 vision_fn=None, voiceprints=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
@@ -67,15 +68,18 @@ class VoiceService:
         vision = cfg.get('vision', {})
         if vision_fn is None:
             url = vision.get('url', 'http://127.0.0.1:8090')
-            vision_fn = (lambda: vision_people(url)) if vision.get('enabled') is True else (lambda: ([], None))
+            vision_fn = (lambda: vision_people(url)) if vision.get('enabled') is True else (lambda: ({}, None))
         self.vision_fn = vision_fn
+        if voiceprints is None and self.voice.get('speaker_model'):
+            voiceprints = VoicePrints(threshold=float(self.voice.get('speaker_threshold', 0.5)))
+        self.voiceprints = voiceprints
         self.spawn = spawn
         self.clock = clock
         self.cooldown_s = float(self.voice.get('cooldown_s', 3.0))
         self._last = {}
         self._roast_busy = threading.Lock()
 
-    def handle(self, transcript):
+    def handle(self, transcript, voice=None):
         intent = parse_intent(transcript, self.catalog,
                               self.voice.get('polly_aliases'), self.voice.get('jose_aliases'))
         if intent is None:
@@ -84,12 +88,24 @@ class VoiceService:
             return {'ignored': 'cooldown', 'kind': intent.kind}
         self._last[intent.kind] = self.clock()
         try:
-            return self._roast(intent) if intent.kind == 'roast' else self._song(intent)
+            return self._roast(intent, voice) if intent.kind == 'roast' else self._song(intent)
         except (RoutingError, GateUnavailable) as exc:
             log.warning('%s request %r refused: %s', intent.kind, transcript, exc)
             return {'error': str(exc), 'kind': intent.kind}
 
-    def _roast(self, intent):
+    def audience(self, voice):
+        """(listener ids, name to address or None) for a roast asked for in this voice."""
+        people, closest = self.vision_fn()
+        if not self.voiceprints or not self.voiceprints.load():
+            return list(people), people.get(closest)
+        vector = voiceprint(voice or {})
+        speaker, scores = self.voiceprints.identify(vector) if vector else (None, {})
+        log.info('Voice: speaker=%s in_view=%s scores=%s', speaker, speaker in people, scores)
+        listeners = list(people) + ([speaker] if speaker and speaker not in people else [])
+        # Only name someone the voice AND the camera agree on; a wrong name is worse than none.
+        return listeners, people.get(speaker)
+
+    def _roast(self, intent, voice=None):
         route(self.count, 'polly', 'comedy')
         # Voice only supplies the challenge; permission for adult roasts is the operator's call.
         if self.voice.get('adult_mode') is not True:
@@ -100,7 +116,7 @@ class VoiceService:
 
         def run():
             try:
-                listeners, address = self.vision_fn()
+                listeners, address = self.audience(voice)
                 result = self.roast_fn(tags, listeners, address)
                 log.info('Roast result: played=%s reason=%s listeners=%s addressed=%s',
                          result.get('played'), result.get('reason'), listeners, address)
@@ -171,18 +187,21 @@ def main():
         stt = {'vosk_model': str(REPO_DIR / voice.get('vosk_model', 'models/vosk-model-small-en-us-0.15')),
                'device': voice.get('mic_device', 'default'), 'min_chars': 3,
                'heartbeat_file': str(BASE_DIR / 'data' / 'voice.heartbeat')}
+        if voice.get('speaker_model'):
+            stt['speaker_model'] = str(REPO_DIR / voice['speaker_model'])
         Listener(stt, events).start()
 
-    log.info('Voice service ready: %d birds, adult_mode=%s, vision=%s, %d songs',
+    log.info('Voice service ready: %d birds, adult_mode=%s, vision=%s, voice_id=%s, %d songs',
              cfg['bird_count'], cfg.get('voice', {}).get('adult_mode') is True,
-             cfg.get('vision', {}).get('enabled') is True, len(service.catalog.songs))
+             cfg.get('vision', {}).get('enabled') is True,
+             sorted(service.voiceprints.load()) if service.voiceprints else 'off', len(service.catalog.songs))
     while True:
-        kind, text = events.get()
+        kind, text, *extra = events.get()
         if kind == 'eof':
             # Let any in-flight roast finish before exiting console mode.
             with service._roast_busy:
                 return
-        result = service.handle(text)
+        result = service.handle(text, extra[0] if extra else None)
         if result:
             log.info('%r -> %s', text, json.dumps(result, ensure_ascii=False))
         else:

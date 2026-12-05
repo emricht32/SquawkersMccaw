@@ -7,6 +7,7 @@ friends/*/*.png
 friends/*/*.webp
 friends/*/*.bmp
 friends/*/profile.json
+friends/*/voice.json
 vision/gallery.json
 vision/gallery.json.tmp
 vision/models/*.onnx

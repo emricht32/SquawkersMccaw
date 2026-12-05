@@ -35,8 +35,8 @@ Re-run `pi5_setup.sh` with new `--mic`/`--speaker` values when:
 ## Face recognition (AI camera)
 
 With the AI camera, Polly knows who she is roasting:
-- **Roast by name:** the closest recognized face is addressed first ("Jon, nice shirt..."). If the closest face is a stranger, no name is used.
-- **No repeat jokes:** everyone she recognizes counts as a listener, so the same person never hears the same joke family twice.
+- **Roast by name:** Polly names the person who asked. Their voice is matched against enrolled voiceprints, and the name is used only if that person's face is also in view. If the voice is unknown, too short to tell, or belongs to someone out of view, she roasts without a name: at a party a wrong name is worse than none. Until anyone has voiceprints, she falls back to the closest recognized face.
+- **No repeat jokes:** everyone she recognizes counts as a listener (plus the speaker if recognized by voice), so the same person never hears the same joke family twice.
 
 It doesn't change *when* she roasts: that still needs adult mode plus "roast me" or an insult. If the camera or vision service is down, roasts still work, just without names.
 
@@ -47,6 +47,12 @@ Adding people (private; nothing leaves the Pi, and photos and the gallery are gi
 - **From photos:** copy photos into `friends/jon/`, optionally add `friends/jon/profile.json` with `{"display_name": "Jon"}`, then `python3 vision/vision_cli.py enroll`. Group photos work if the folder also has at least one photo of the person alone: Polly learns only the face in the group shot that matches those single-face photos.
 
 Check it: `curl -s localhost:8090/api/vision/people` lists who is seen (`closest` is who gets named). For a live picture, run `ssh -L 8090:127.0.0.1:8090 polly@birdpi.local` and open http://localhost:8090. If strangers get names, raise `--threshold` (default 0.42) on `vision_cli.py live` in the `birdpi-vision` unit.
+
+Voices (same `friends/<id>/` folder, saved as `voice.json`; `--vision` setup downloads the Vosk speaker model `vosk-model-spk-0.4`). The mic can only be used by one program, so stop the voice service while recording:
+- **Enroll:** `sudo systemctl stop birdpi-voice && .venv/bin/python voice_id.py enroll jon; sudo systemctl start birdpi-voice`. Read the printed sentences for 30 s; run it again later to add more (`--replace` starts over). Use the same id as the photo folder.
+- **Test:** `sudo systemctl stop birdpi-voice && .venv/bin/python voice_id.py test; sudo systemctl start birdpi-voice` prints who each sentence sounds like, with scores. Each roast also logs `Voice: speaker=... scores=...` in `journalctl -u birdpi-voice`.
+- **Tune:** `voice.speaker_threshold` (default 0.5) in `config/birdpi_topology.local.json`: raise it if strangers match, lower it if enrolled people come back unknown. Short commands like "roast me" give weaker voiceprints than full sentences.
+- If you rsync photos from another computer, add `--exclude 'voice.json'` so `--delete` keeps the voiceprints.
 
 Tests (Mac, no camera): `cd vision/tests && python3 -m unittest test_gallery test_vision_server`.
 

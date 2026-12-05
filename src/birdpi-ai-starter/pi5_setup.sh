@@ -22,6 +22,7 @@ SPEAKER_DEVICE=""
 VISION=0
 MUSIC_DIR="/srv/birdpi/music"
 VOSK_MODEL="vosk-model-small-en-us-0.15"
+SPEAKER_MODEL="vosk-model-spk-0.4"
 
 usage() {
     sed -n '2,8p' "$0"
@@ -37,8 +38,8 @@ Options:
   --mic DEVICE           ALSA capture device for voice (default: ALSA default)
   --speaker DEVICE       ALSA playback device for Polly with --birds 1, e.g. plughw:CARD=X,DEV=0
                          (default: ALSA default, which is HDMI on a Pi 5)
-  --vision               AI camera face recognition: installs it, adds the birdpi-vision service,
-                         and Polly roasts recognized people by name
+  --vision               AI camera face recognition + voice recognition: installs both, adds the
+                         birdpi-vision service, and Polly roasts the person who asked by name
 EOF
 }
 
@@ -131,11 +132,16 @@ mkdir -p data
 if [[ "$VISION" == "1" ]]; then
     echo "== vision: AI camera packages + face models"
     sh vision/install_vision.sh
+    echo "== voice recognition: Vosk speaker model"
+    if [[ ! -d "$REPO_DIR/models/$SPEAKER_MODEL" ]]; then
+        (cd "$REPO_DIR/models" && curl -fLO "https://alphacephei.com/vosk/models/$SPEAKER_MODEL.zip" \
+            && unzip -q "$SPEAKER_MODEL.zip" && rm "$SPEAKER_MODEL.zip")
+    fi
 fi
 
 echo "== per-device config -> config/birdpi_topology.local.json"
 BIRDS="$BIRDS" ADULT_MODE="$ADULT_MODE" SONG_PLAYER="$SONG_PLAYER" MIC_DEVICE="$MIC_DEVICE" AUDIO_OUTPUT="$AUDIO_OUTPUT" \
-SPEAKER_DEVICE="$SPEAKER_DEVICE" VISION="$VISION" .venv/bin/python - <<'EOF'
+SPEAKER_DEVICE="$SPEAKER_DEVICE" VISION="$VISION" SPEAKER_MODEL="$SPEAKER_MODEL" .venv/bin/python - <<'EOF'
 import json, os
 from pathlib import Path
 local = Path('config/birdpi_topology.local.json')
@@ -154,6 +160,7 @@ if os.environ['SPEAKER_DEVICE']:
 if os.environ['VISION'] == '1':
     cfg.setdefault('vision', {}).update(enabled=True)
     cfg['vision'].setdefault('url', 'http://127.0.0.1:8090')
+    cfg.setdefault('voice', {})['speaker_model'] = 'models/' + os.environ['SPEAKER_MODEL']
 local.write_text(json.dumps(cfg, indent=2) + '\n')
 print(json.dumps({k: cfg.get(k) for k in ('bird_count', 'audio', 'lms', 'voice', 'vision')}, indent=2))
 EOF
@@ -282,6 +289,7 @@ EOF
         cat <<EOF
   4. Vision (reboot first if imx500-all was just installed):
      add a person:   python3 vision/vision_cli.py add jon --name Jon
+     their voice:    sudo systemctl stop birdpi-voice && .venv/bin/python voice_id.py enroll jon; sudo systemctl start birdpi-voice
      who is seen:    curl -s localhost:8090/api/vision/people
      live preview:   ssh -L 8090:127.0.0.1:8090 polly@birdpi.local, then open http://localhost:8090
 EOF
