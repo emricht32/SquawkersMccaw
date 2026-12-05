@@ -10,6 +10,7 @@ All notable changes to this project are documented here. Follow semantic version
 
 ### Changed
 - Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.
+- The profile template moved to `friends/profile.example.json`, so the repo no longer creates an empty `friends/self` person.
 
 ## 0.16.0 - 2026-12-03
 ### Changed
