@@ -37,4 +37,31 @@ class GalleryTests(unittest.TestCase):
             self.assertEqual((gallery['alex']['display_name'],gallery['sam']['display_name']),('Alex','sam'))
             self.assertEqual(len(gallery['alex']['embeddings']),1)
 
+    def test_group_photos_use_the_face_matching_solo_photos(self):
+        class Emb:
+            def __init__(self, who): self.who = who
+            def tolist(self): return [self.who]
+        class GroupEngine:
+            class cv2:
+                @staticmethod
+                def imread(path): return Path(path).name
+            photos = {'solo.jpg': ['jon'], 'pair.jpg': ['sara', 'jon'], 'strangers.jpg': ['a', 'b'], 'empty.jpg': []}
+            def faces(self, image): return self.photos[image]
+            def embedding(self, image, face): return Emb(face)
+            def best_match(self, feature, gallery):
+                ok = feature.who == 'jon' and gallery['jon']['embeddings'] == [['jon']]
+                return {'person_id': 'jon' if ok else None, 'similarity': 0.9 if ok else 0.1, 'recognized': ok}
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for pid, names in (('jon', GroupEngine.photos), ('sam', ['pair.jpg'])):
+                (root/'friends'/pid).mkdir(parents=True)
+                for name in names:
+                    (root/'friends'/pid/name).write_bytes(b'fake')
+            result=enroll_folder(GroupEngine(),root/'friends',root/'gallery.json')
+            self.assertEqual(result['enrolled'], {'jon': 2})
+            self.assertEqual(load_gallery(root/'gallery.json')['jon']['embeddings'], [['jon'], ['jon']])
+            warnings='\n'.join(result['warnings'])
+            for expected in ('jon/strangers.jpg: 2 faces', 'jon/empty.jpg: no face', 'sam/pair.jpg: 2 faces', 'sam: no usable'):
+                self.assertIn(expected, warnings)
+
 if __name__=='__main__': unittest.main()

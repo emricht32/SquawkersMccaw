@@ -111,7 +111,7 @@ def enroll_folder(engine, source, output):
             continue
         metadata_file = folder / 'profile.json'
         profile = json.loads(metadata_file.read_text(encoding='utf-8')) if metadata_file.is_file() else {}
-        embeddings = []
+        embeddings, group_photos = [], []
         for image_file in sorted(folder.iterdir()):
             if image_file.is_symlink() or image_file.suffix.lower() not in IMAGE_SUFFIXES:
                 continue
@@ -120,10 +120,25 @@ def enroll_folder(engine, source, output):
                 issues.append(f'{pid}/{image_file.name}: cannot read image')
                 continue
             faces = engine.faces(image)
-            if len(faces) != 1:
-                issues.append(f'{pid}/{image_file.name}: found {len(faces)} faces (need exactly 1)')
-                continue
-            embeddings.append(engine.embedding(image, faces[0]).tolist())
+            if len(faces) == 1:
+                embeddings.append(engine.embedding(image, faces[0]).tolist())
+            elif faces:
+                group_photos.append((image_file, image, faces))
+            else:
+                issues.append(f'{pid}/{image_file.name}: no face found')
+        # In a group photo, learn only the face that matches this person's single-face photos.
+        solo = {pid: {'embeddings': list(embeddings)}}
+        for image_file, image, faces in group_photos:
+            best = None
+            for face in faces if embeddings else []:
+                feature = engine.embedding(image, face)
+                match = engine.best_match(feature, solo)
+                if match['recognized'] and (best is None or match['similarity'] > best[0]):
+                    best = (match['similarity'], feature)
+            if best:
+                embeddings.append(best[1].tolist())
+            else:
+                issues.append(f'{pid}/{image_file.name}: {len(faces)} faces, none matches the single-face photos, skipped')
         if embeddings:
             people[pid] = {'display_name': str(profile.get('display_name', pid))[:70], 'embeddings': embeddings}
         else:

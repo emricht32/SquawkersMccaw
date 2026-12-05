@@ -44,7 +44,7 @@ Setup: `./pi5_setup.sh --birds 1 --vision` (plus your usual `--mic`/`--speaker`/
 
 Adding people (private; nothing leaves the Pi, and photos and the gallery are git-ignored):
 - **With Polly's camera:** stand in front of her and run `python3 vision/vision_cli.py add jon --name Jon` (takes 5 photos, turn your head a little).
-- **From photos:** copy photos with one face each into `friends/jon/`, optionally add `friends/jon/profile.json` with `{"display_name": "Jon"}`, then `python3 vision/vision_cli.py enroll`.
+- **From photos:** copy photos into `friends/jon/`, optionally add `friends/jon/profile.json` with `{"display_name": "Jon"}`, then `python3 vision/vision_cli.py enroll`. Group photos work if the folder also has at least one photo of the person alone: Polly learns only the face in the group shot that matches those single-face photos.
 
 Check it: `curl -s localhost:8090/api/vision/people` lists who is seen (`closest` is who gets named). For a live picture, run `ssh -L 8090:127.0.0.1:8090 polly@birdpi.local` and open http://localhost:8090. If strangers get names, raise `--threshold` (default 0.42) on `vision_cli.py live` in the `birdpi-vision` unit.
 
