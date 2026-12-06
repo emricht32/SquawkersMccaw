@@ -193,7 +193,125 @@ The following components have been moved to `deprecated/` and are no longer acti
 
 These are replaced by piCorePlayer's native UI and the `bird_daemon.py`-based architecture.
 
+## Polly (Pi 5): roasting parrot with face and voice recognition
+
+Polly is the comedian. She runs on a Raspberry Pi 5 (Raspberry Pi OS / Debian 13, 64-bit) from `src/birdpi-ai-starter/`: a Piper voice, Vosk speech recognition, a joke library, the beak on GPIO, and optionally the AI camera.
+
+### Roles
+- Comedy and roasts: **Polly only**. Singing: **José only**. No Polly-to-José dialogue, even when they are separate birds.
+- The comedy library still contains old José/Michael/Fritz/Pierre jokes; Polly's bridge **never selects or plays them**.
+- Polly roasts only when the operator has enabled adult mode **and** someone challenges her ("Hey Polly, roast me", an insult, "Polly want a cracker?").
+
+| `bird_count` | Polly (comedy, Pi 5) | José (singing) | Other birds |
+|--|--|--|--|
+| 1 | Polly | none | none |
+| 4 | shares the main bird with José | main bird | Michael, Fritz, Pierre |
+| 5 | her own bird | his own bird | Michael, Fritz, Pierre |
+
+`bird_count` is set explicitly in `config/birdpi_topology.json`. Roles never change because a node drops off Wi-Fi.
+
+### Setup
+```bash
+cd ~/SquawkersMccaw/src/birdpi-ai-starter
+./pi5_setup.sh --birds 1 --mic plughw:CARD=Device,DEV=0 --speaker plughw:CARD=Device_1,DEV=0 --adult-mode --vision
+sudo reboot
+```
+- `--birds 1`: solo Polly, speaking straight through ALSA (no music server). `--birds 5` adds LMS and Polly's Squeezelite player (`--lms-deb` required).
+- `--vision`: AI camera face recognition and voice recognition (see below).
+- Services: `birdpi-tts` (Piper, :8081), `birdpi-voice` (mic + triggers), `birdpi-vision` (camera, :8090). Per-device settings go to the git-ignored `config/birdpi_topology.local.json`.
+- Updates arrive by pushing to `deploy/polly` and rebooting Polly; she installs them at boot and says "Update installed." See `BACKLOG.md` (Milestone A) for the updater.
+
+### Mic and speaker
+They are **not auto-detected**. Setup saves fixed ALSA names, and Polly uses exactly those:
+
+| Setting | Setup flag | Used by |
+|--|--|--|
+| `voice.mic_device` | `--mic plughw:CARD=<name>,DEV=0` | `birdpi-voice` (`arecord`) |
+| `audio.aplay_device` | `--speaker plughw:CARD=<name>,DEV=0` | Polly's speech (`aplay`) |
+
+Find the names with `arecord -l` and `aplay -l`; test with `arecord -D <dev> -d 3 /tmp/t.wav` and `aplay -D <dev> /usr/share/sounds/alsa/Front_Center.wav`. Without a flag the device falls back to ALSA `default`, which on a Pi 5 plays to HDMI (`audio open error: Unknown error 524`) and may not record (`capture slave is not defined`). Re-run setup with new values after swapping hardware, or if two generic USB devices (`Device`, `Device_1`) swap names after a reboot (`cat /proc/asound/cards`).
+
+### Who is Polly roasting?
+The camera sees who is there; the voice tells who asked.
+- **Name:** Polly names the person who asked, only if their **voice** matches their voiceprint **and** their **face** is in view. Otherwise she roasts without a name: at a party a wrong name is worse than none.
+- **No repeat jokes:** everyone she recognizes (plus the speaker, if known by voice) counts as having heard the joke, so nobody hears the same joke family twice.
+- If the camera or vision service is down, roasts still work, just without names.
+
+| Situation | Who Polly names |
+|---|---|
+| The voice is Sam's and Sam's face is in view | **Sam**, even if Jon is closer |
+| The voice is Tom's but Tom isn't in view | nobody (Tom still counts as having heard it) |
+| Unknown voice, e.g. a stranger off camera | nobody |
+| Too short to tell | nobody |
+| Nobody has enrolled a voice yet | the closest recognized face |
+
+Short commands like "roast me" give weaker voiceprints than longer ones like "Hey Polly, give me your worst".
+
+### Adding faces
+Everything stays on the Pi; photos, voiceprints and the gallery are git-ignored. Each person has a folder `friends/<id>/` (letters, numbers, `_`, `-`).
+- **With Polly's camera:** stand in front of her and run `python3 vision/vision_cli.py add jon --name Jon` (5 photos; turn your head a little).
+- **From photos:** copy photos into `friends/jon/`, optionally add `friends/jon/profile.json` with `{"display_name": "Jon"}` (the name Polly says), then `python3 vision/vision_cli.py enroll`. Group photos work if the folder also has a photo of that person alone: only the matching face is learned. Formats: jpg, png, webp, bmp (export iPhone HEIC as JPEG).
+- **From another computer** (mirrors your folders, keeps Polly's own photos, names and voiceprints):
+  ```bash
+  cd ~/Desktop && rsync -av --delete --exclude '.DS_Store' --exclude 'profile.json' --exclude 'voice.json' --exclude 'cam-*' jon sara tom polly@birdpi.local:SquawkersMccaw/src/birdpi-ai-starter/friends/ && ssh polly@birdpi.local 'cd SquawkersMccaw/src/birdpi-ai-starter && python3 vision/vision_cli.py enroll'
+  ```
+- **Check:** `curl -s localhost:8090/api/vision/people` on Polly lists who is seen. For a live picture with names and scores: `ssh -L 8090:127.0.0.1:8090 polly@birdpi.local`, then open http://localhost:8090. If strangers get names, raise `--threshold` (default 0.42) on `vision_cli.py live` in the `birdpi-vision` unit.
+
+### Adding voices
+Voiceprints are saved as `friends/<id>/voice.json`. Use the same id as the person's photo folder.
+- **At Polly** (best: same mic she listens with). The mic can only be used by one program, so the voice service pauses while recording:
+  ```bash
+  sudo systemctl stop birdpi-voice && .venv/bin/python voice_id.py enroll jon; sudo systemctl start birdpi-voice
+  ```
+  It shows the script below and records 45 s. Run it again to add more; `--replace` starts over.
+- **From a recorded clip** (someone sends a video or voice memo of them reading the script): extract the audio, copy it to Polly, enroll. File names = person ids (`jon.mov` → `jon.wav`).
+  ```bash
+  brew install ffmpeg
+  cd ~/Desktop/voices && for f in *.*; do ffmpeg -y -i "$f" -vn -ac 1 -ar 16000 -sample_fmt s16 "${f%.*}.wav"; done
+  ssh polly@birdpi.local 'mkdir -p /tmp/voices' && scp ~/Desktop/voices/*.wav polly@birdpi.local:/tmp/voices/
+  ssh polly@birdpi.local 'cd SquawkersMccaw/src/birdpi-ai-starter && for f in /tmp/voices/*.wav; do .venv/bin/python voice_id.py enroll "$(basename "$f" .wav)" --file "$f"; done'
+  ```
+  `-vn` drops the video, `-ac 1 -ar 16000 -sample_fmt s16` makes 16 kHz mono 16-bit WAV. Works for `.mov`, `.mp4`, `.m4a` and most other formats. Without Homebrew, a voice memo converts with `afconvert -f WAVE -d LEI16@16000 -c 1 jon.m4a jon.wav`. Clips work, but a phone mic sounds different from Polly's; enrolling at Polly too gives the best matches.
+- **Test:** `sudo systemctl stop birdpi-voice && .venv/bin/python voice_id.py test; sudo systemctl start birdpi-voice` (or `voice_id.py test --file clip.wav`) prints who each sentence sounds like, with scores. Every roast also logs `Voice: speaker=... in_view=... scores=...` in `journalctl -u birdpi-voice`.
+- **Tune:** `voice.speaker_threshold` (default 0.5) in `config/birdpi_topology.local.json`: raise it if strangers match someone, lower it if enrolled people come back unknown.
+
+### Read-aloud script
+Send this to people enrolling their voice. Read it in a normal voice, at normal party distance from the phone, with a short pause after each line (about 45 s):
+
+```text
+Hey Polly, roast me if you dare.
+Polly, give me your worst. I can take it.
+I came to this party for the snacks, the music, and the people.
+My favourite drink is something cold with a tiny umbrella in it.
+Polly want a cracker? Come on, I know you do.
+The quick brown fox jumps over the lazy dog.
+She sells seashells by the seashore on a sunny Saturday.
+I have been to the Tiki Room more times than I can count.
+Count with me: one, two, three, four, five, six, seven, eight, nine, ten.
+That's all, Polly. Now say something nice about me.
+```
+
+Tips for clips: quiet room, no music, one person per clip, file named after the person (`jon.mov`).
+
+### Manual tests on Polly
+```bash
+cd ~/SquawkersMccaw/src/birdpi-ai-starter
+.venv/bin/python birdpi_bridge.py status
+.venv/bin/python birdpi_bridge.py say --text "Testing"
+.venv/bin/python birdpi_bridge.py roast --tags adult_mode,direct_insult --listeners guest7 --session party1
+.venv/bin/python birdpi_bridge.py roast --tags adult_mode,direct_insult --session party1 --play --address Jon
+journalctl -u birdpi-voice -u birdpi-vision -f
+```
+`roast` without `--play` only previews (nothing is recorded as heard). `song-route` returns José's routing plan and refuses in single-bird mode.
+
+Unit tests (Mac, no hardware): `cd src/birdpi-ai-starter && python3 -m unittest discover -s tests`, and `cd vision/tests && python3 -m unittest test_gallery test_vision_server`.
+
+### Shared main bird (4 birds)
+In 4-bird mode Polly and José share one physical bird: `birdpi_bridge.py` serializes Polly's audio with `data/birdpi-main-performance.lock` and the LMS gate (`lms_gate.py`) makes songs and roasts take turns. In 5-bird mode Polly never joins the LMS singing schedule.
+
 ## Roast Master Mode (single bird, AI)
+
+The older standalone roast daemon (LLM-generated roasts via Ollama). Polly above is the current path.
 
 An alternate, standalone mode where one bird becomes a trash-talking "Roast Master" parrot. It does not use LMS or the song choreography.
 
@@ -245,7 +363,7 @@ Enrolled face embeddings are stored in `faces/` (git-ignored). The daemon holds 
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed release notes.
 
-Current version: **0.12.1** (bird_daemon-based multi-Pi architecture)
+Current version: **0.16.0** (Polly on the Pi 5; bird_daemon-based multi-Pi architecture for the other birds)
 
 ## License
 

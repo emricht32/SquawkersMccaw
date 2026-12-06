@@ -8,6 +8,10 @@ All notable changes to this project are documented here. Follow semantic version
 - `vision_cli.py add <id> --name <Name>` photographs someone with Polly's camera through the running service; `vision_cli.py enroll` rebuilds from photos copied into `friends/<id>/`. Group photos are used too: only the face matching the person's single-face photos is learned.
 - `birdpi_bridge.py roast --address NAME` for testing.
 - **Voice recognition: Polly names the person who asked.** With `--vision`, setup also downloads the Vosk speaker model. `voice_id.py enroll <id>` saves voiceprints to `friends/<id>/voice.json`; each "roast me" is matched to a voice and the name is used only if that person's face is in view (unknown, short or out-of-view voices: no name). Without any voiceprints, the closest recognized face is named as before.
+- `voice_id.py enroll <id> --file clip.wav` (and `test --file`) enroll from recorded clips; the README has the ffmpeg command to pull the audio out of a video and a read-aloud script to send people.
+
+### Docs
+- One project README: `src/birdpi-ai-starter/README_V10.md` merged into the root `README.md` (new "Polly (Pi 5)" section).
 
 ### Changed
 - Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.

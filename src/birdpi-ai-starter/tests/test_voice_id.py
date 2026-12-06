@@ -3,7 +3,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from voice_id import VoicePrints, cosine, save, voiceprint
+from voice_id import VoicePrints, collect, cosine, save, voiceprint
+
+
+class FakeRec:
+    """Each chunk is the JSON Vosk would return for a finished sentence, or b'' mid-sentence."""
+
+    def __init__(self, final):
+        self.final, self.last = final, None
+
+    def AcceptWaveform(self, data):
+        self.last = data
+        return bool(data)
+
+    def Result(self):
+        return self.last
+
+    def FinalResult(self):
+        return self.final
 
 
 class VoiceIdTest(unittest.TestCase):
@@ -41,6 +58,13 @@ class VoiceIdTest(unittest.TestCase):
         (self.friends / 'tom').mkdir()
         (self.friends / 'tom' / 'profile.json').write_text('{}')
         self.assertEqual(VoicePrints(self.friends).load(), {})
+
+    def test_collect_keeps_long_enough_sentences_and_the_tail(self):
+        long_ = json.dumps({'text': 'hey polly roast me', 'spk': [1, 0], 'spk_frames': 200})
+        short = json.dumps({'text': 'hi', 'spk': [0, 1], 'spk_frames': 30})
+        tail = json.dumps({'text': 'that is all', 'spk': [0.5, 0.5], 'spk_frames': 120})
+        vectors = collect(FakeRec(tail), [long_, b'', short])
+        self.assertEqual(vectors, [[1, 0], [0.5, 0.5]])
 
 
 if __name__ == '__main__':
