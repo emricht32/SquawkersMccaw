@@ -231,6 +231,17 @@ They are **not auto-detected**. Setup saves fixed ALSA names, and Polly uses exa
 
 Find the names with `arecord -l` and `aplay -l`; test with `arecord -D <dev> -d 3 /tmp/t.wav` and `aplay -D <dev> /usr/share/sounds/alsa/Front_Center.wav`. Without a flag the device falls back to ALSA `default`, which on a Pi 5 plays to HDMI (`audio open error: Unknown error 524`) and may not record (`capture slave is not defined`). Re-run setup with new values after swapping hardware, or if two generic USB devices (`Device`, `Device_1`) swap names after a reboot (`cat /proc/asound/cards`).
 
+### Beak, body and light
+Polly's three outputs (pins in `config_single_bird.json`: `beak`, `body`, `lights`) are separate:
+
+| Output | Means | On when |
+|---|---|---|
+| beak | talking | follows her speech, syllable by syllable |
+| body | moving | while she talks (`body.move_while_talking`, default `true`; set `false` in `config/birdpi_topology.local.json` to keep her still) |
+| light | "I'm on it" | while she talks or moves, **and** from the moment she accepts a voice command ("Hey Polly, roast me") until that roast is done |
+
+So the light comes on right away when she hears you, stays on while she thinks and talks, and goes off when she's finished. Ignored commands (adult mode off, already busy) don't light it. The light pins are only held while lit. The song birds still use their old behaviour (singing also moves the body and lights the spotlight).
+
 ### Who is Polly roasting?
 The camera sees who is there; the voice tells who asked.
 - **Name:** Polly names the person who asked, only if their **voice** matches their voiceprint **and** their **face** is in view. Otherwise she roasts without a name: at a party a wrong name is worse than none.
@@ -272,6 +283,7 @@ Voiceprints are saved as `friends/<id>/voice.json`. Use the same id as the perso
   ssh polly@birdpi.local 'cd SquawkersMccaw/src/birdpi-ai-starter && for f in /tmp/voices/*.wav; do .venv/bin/python voice_id.py enroll "$(basename "$f" .wav)" --file "$f"; done'
   ```
   `-vn` drops the video, `-ac 1 -ar 16000 -sample_fmt s16` makes 16 kHz mono 16-bit WAV. Works for `.mov`, `.mp4`, `.m4a` and most other formats. Without Homebrew, a voice memo converts with `afconvert -f WAVE -d LEI16@16000 -c 1 jon.m4a jon.wav`. Clips work, but a phone mic sounds different from Polly's; enrolling at Polly too gives the best matches.
+  Enrolling from files doesn't use the mic, so `birdpi-voice` keeps running. It needs the speaker model, which `pi5_setup.sh --vision` downloads.
 - **Test:** `sudo systemctl stop birdpi-voice && .venv/bin/python voice_id.py test; sudo systemctl start birdpi-voice` (or `voice_id.py test --file clip.wav`) prints who each sentence sounds like, with scores. Every roast also logs `Voice: speaker=... in_view=... scores=...` in `journalctl -u birdpi-voice`.
 - **Tune:** `voice.speaker_threshold` (default 0.5) in `config/birdpi_topology.local.json`: raise it if strangers match someone, lower it if enrolled people come back unknown.
 

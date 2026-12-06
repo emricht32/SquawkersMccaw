@@ -7,6 +7,9 @@
     "max_open_s": 0.4,
     "min_closed_s": 0.06
   },
+  "body": {
+    "move_while_talking": true
+  },
   "queue": {
     "polly_max_wait_s": 300
   },

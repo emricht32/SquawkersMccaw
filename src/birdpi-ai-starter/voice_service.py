@@ -25,6 +25,7 @@ from pathlib import Path
 import birdpi_bridge
 from birdpi_roles import RoutingError, route
 from lms_gate import GateUnavailable, make_client
+from polly_performer import Light
 from song_requests import SongCatalog, request_song
 from voice_id import VoicePrints, voiceprint
 from voice_intents import parse_intent
@@ -58,7 +59,7 @@ def vision_people(url, timeout=1.0):
 
 class VoiceService:
     def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
-                 vision_fn=None, voiceprints=None):
+                 vision_fn=None, voiceprints=None, light=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
@@ -73,6 +74,8 @@ class VoiceService:
         if voiceprints is None and self.voice.get('speaker_model'):
             voiceprints = VoicePrints(threshold=float(self.voice.get('speaker_threshold', 0.5)))
         self.voiceprints = voiceprints
+        # One light per process: "heard you" and the performance share the same pins.
+        self.light = light if light is not None else Light(birdpi_bridge.load_pins(cfg))
         self.spawn = spawn
         self.clock = clock
         self.cooldown_s = float(self.voice.get('cooldown_s', 3.0))
@@ -113,6 +116,7 @@ class VoiceService:
         if not self._roast_busy.acquire(blocking=False):
             return {'ignored': 'polly_busy', 'kind': 'roast'}
         tags = ','.join(['adult_mode', *sorted(intent.tags)])
+        self.light.hold('heard')
 
         def run():
             try:
@@ -123,6 +127,7 @@ class VoiceService:
             except Exception:
                 log.exception('Roast failed')
             finally:
+                self.light.release('heard')
                 # Cooldown counts from the end so Polly's own echo can't re-trigger her.
                 self._last['roast'] = self.clock()
                 self._roast_busy.release()
@@ -141,7 +146,7 @@ class VoiceService:
     def _default_roast(self, tags, listeners, address):
         session = 'voice-' + time.strftime('%Y%m%d')
         return birdpi_bridge.play_roast(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), tags, listeners, session,
-                                        self.voice.get('tts_url', 'http://127.0.0.1:8081'), address)
+                                        self.voice.get('tts_url', 'http://127.0.0.1:8081'), address, self.light)
 
     def _default_song(self, song):
         lms_cfg = self.cfg.get('lms', {})

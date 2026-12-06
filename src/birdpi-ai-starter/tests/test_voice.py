@@ -194,6 +194,44 @@ class VoiceServiceTest(unittest.TestCase):
         svc.handle('hey polly roast me')
         self.assertEqual(self.roast_calls[0][1:], ([], None))
 
+    def test_light_signals_heard_until_the_roast_is_done(self):
+        events = []
+
+        class Light:
+            def hold(self, reason): events.append(('hold', reason))
+            def release(self, reason): events.append(('release', reason))
+        svc = self.make(light=Light())
+        svc.roast_fn = lambda *a: events.append('roasting') or {'played': True}
+        svc.handle('hey polly roast me')
+        self.assertEqual(events, [('hold', 'heard'), 'roasting', ('release', 'heard')])
+
+    def test_light_released_even_if_the_roast_fails(self):
+        events = []
+
+        class Light:
+            def hold(self, reason): events.append(('hold', reason))
+            def release(self, reason): events.append(('release', reason))
+        svc = self.make(light=Light())
+        svc.roast_fn = lambda *a: 1 / 0
+        svc.handle('hey polly roast me')
+        self.assertEqual(events, [('hold', 'heard'), ('release', 'heard')])
+
+    def test_no_light_when_the_command_is_ignored(self):
+        events = []
+
+        class Light:
+            def hold(self, reason): events.append(('hold', reason))
+            def release(self, reason): events.append(('release', reason))
+        self.make(adult=False, light=Light()).handle('hey polly roast me')
+        self.make(light=Light()).handle('what a nice party')
+        self.assertEqual(events, [])
+        busy = self.make(light=Light())
+        busy.spawn = lambda fn: None
+        busy.handle('hey polly roast me')
+        self.clock.t += 10
+        self.assertEqual(busy.handle('fuck you polly')['ignored'], 'polly_busy')
+        self.assertEqual(events, [('hold', 'heard')])
+
 
 VOICE = {'spk': [1.0, 0.0], 'spk_frames': 150}
 

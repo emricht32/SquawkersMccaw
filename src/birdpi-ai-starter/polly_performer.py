@@ -1,9 +1,10 @@
 """Play Polly's speech and drive the beak from mouth cues on the playback position.
 
 Audio goes through a sink: LmsSink (Polly's own LMS/Squeezelite player) or
-AplaySink (local ALSA fallback). The beak follows the sink's reported position,
-is always switched off on exit, and pins are released so the song daemon can
-reuse them on a shared bird.
+AplaySink (local ALSA fallback). Three separate outputs: the beak is talking, the
+body is moving, and the light is on while she talks, moves, or has just heard a
+command. All are switched off on exit, and pins are released so the song daemon
+can reuse them on a shared bird.
 """
 import logging
 import os
@@ -27,6 +28,20 @@ def default_body_factory(pins):
     return BirdBody(pins)
 
 
+def default_led_factory(pin):
+    if SRC_DIR not in sys.path:
+        sys.path.append(SRC_DIR)
+    from roast.body import _make_led
+    return _make_led(pin)
+
+
+def light_pins(pins):
+    lights = (pins or {}).get('lights', (pins or {}).get('light'))
+    if lights is None:
+        return []
+    return list(lights) if isinstance(lights, (list, tuple)) else [lights]
+
+
 def aplay_command(wav_path, device=None):
     return ['aplay', '-q', *(['-D', device] if device else []), wav_path]
 
@@ -44,6 +59,44 @@ def _close(device):
             close = getattr(device, 'close', None)
             if close:
                 close()
+
+
+class Light:
+    """Polly's light: on while any reason holds it ('heard', 'talking', 'moving').
+
+    The pins are opened only while lit, so other programs can use them while Polly is idle.
+    """
+
+    def __init__(self, pins, led_factory=default_led_factory):
+        self.pins = light_pins(pins)
+        self.led_factory = led_factory
+        self.reasons = set()
+        self.leds = []
+        self.lock = threading.Lock()
+
+    @property
+    def is_on(self):
+        return bool(self.reasons)
+
+    def hold(self, reason):
+        with self.lock:
+            if not self.reasons:
+                self.leds = [led for led in map(self.led_factory, self.pins) if led]
+                for led in self.leds:
+                    led.on()
+            self.reasons.add(reason)
+
+    def release(self, reason):
+        with self.lock:
+            self.reasons.discard(reason)
+            if self.reasons:
+                return
+            leds, self.leds = self.leds, []
+            for led in leds:
+                try:
+                    _close(led)
+                except Exception:
+                    log.exception('Failed to release light %s', led)
 
 
 class AplaySink:
@@ -192,7 +245,7 @@ class LmsSink:
 class PollyPerformer:
     def __init__(self, pins, sink, audio_latency_s=0.0, max_open_s=0.4, min_closed_s=0.06,
                  tick_s=0.01, timeout_margin_s=2.0, body_factory=default_body_factory,
-                 clock=time.monotonic, sleep=time.sleep):
+                 clock=time.monotonic, sleep=time.sleep, light=None, move_while_talking=True):
         self.pins = pins or {}
         self.sink = sink
         self.audio_latency_s = audio_latency_s
@@ -203,10 +256,12 @@ class PollyPerformer:
         self.body_factory = body_factory
         self.clock = clock
         self.sleep = sleep
+        self.light = light if light is not None else Light(self.pins)
+        self.move_while_talking = move_while_talking
 
     def perform(self, wav, ranges, duration, abort=None):
         """Return {'played': bool, 'beak': 'gpio'|'unavailable', ...}; never leaves the beak on."""
-        body = self.body_factory(self.pins)
+        body = self.body_factory({k: v for k, v in self.pins.items() if k not in ('lights', 'light')})
         beak = getattr(body, 'beak', None)
         result = {'played': False, 'beak': 'gpio' if beak else 'unavailable',
                   'aborted': False, 'audio': self.sink.name}
@@ -214,8 +269,11 @@ class PollyPerformer:
         try:
             with os.fdopen(fd, 'wb') as f:
                 f.write(wav)
-            if getattr(body, 'body', None):
-                body.body.on()
+            self.light.hold('talking')
+            if self.move_while_talking:
+                self.light.hold('moving')
+                if getattr(body, 'body', None):
+                    body.body.on()
             self.sink.start(wav_path, duration)
             start = self.clock()
             deadline = (duration or 0) + self.timeout_margin_s + self.sink.start_timeout_s
@@ -253,6 +311,8 @@ class PollyPerformer:
                     _close(device)
                 except Exception:
                     log.exception('Failed to release GPIO device %s', device)
+            self.light.release('moving')
+            self.light.release('talking')
             try:
                 self.sink.close()
             except Exception:

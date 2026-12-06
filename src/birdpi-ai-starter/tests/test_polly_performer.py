@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from polly_performer import AplaySink, LmsSink, PollyPerformer, WavServer, aplay_command
+from polly_performer import AplaySink, Light, LmsSink, PollyPerformer, WavServer, aplay_command
 
 
 class FakeLed:
@@ -113,6 +113,80 @@ class AplayPerformerTest(unittest.TestCase):
         self.assertEqual(aplay_command('/t.wav'), ['aplay', '-q', '/t.wav'])
         self.assertEqual(aplay_command('/t.wav', 'plughw:CARD=Device_1,DEV=0'),
                          ['aplay', '-q', '-D', 'plughw:CARD=Device_1,DEV=0', '/t.wav'])
+
+
+class LightTest(unittest.TestCase):
+    def make(self, pins={'lights': [24, 25]}):
+        self.log = []
+        return Light(pins, led_factory=lambda pin: FakeLed(self.log, pin))
+
+    def test_on_while_any_reason_holds_it(self):
+        light = self.make()
+        light.hold('heard')
+        light.hold('talking')
+        light.release('heard')
+        self.assertTrue(light.is_on)
+        self.assertEqual(self.log, [(24, 'on'), (25, 'on')])
+        light.release('talking')
+        self.assertFalse(light.is_on)
+        self.assertEqual(self.log[2:], [(24, 'off'), (25, 'off')])
+
+    def test_pins_released_when_off_and_reopened_next_time(self):
+        opened = []
+        light = Light({'light': 5}, led_factory=lambda pin: opened.append(pin) or FakeLed([], pin))
+        for _ in range(2):
+            light.hold('talking')
+            light.release('talking')
+        self.assertEqual(opened, [5, 5])
+        self.assertEqual(light.leds, [])
+
+    def test_releasing_unknown_reason_or_no_pins_is_harmless(self):
+        light = self.make(pins={})
+        light.release('heard')
+        light.hold('heard')
+        self.assertTrue(light.is_on)
+        self.assertEqual(self.log, [])
+
+
+class RecordingLight:
+    def __init__(self, log):
+        self.log, self.reasons = log, set()
+
+    def hold(self, reason):
+        self.reasons.add(reason)
+        self.log.append(('light', 'hold', reason))
+
+    def release(self, reason):
+        self.reasons.discard(reason)
+        self.log.append(('light', 'release', reason))
+
+
+class OutputsTest(unittest.TestCase):
+    def perform(self, **kw):
+        log, clock = [], FakeClock()
+        light = RecordingLight(log)
+        seen = []
+        sink = AplaySink(player_factory=lambda path: FakePlayer(clock, 0.3), clock=clock)
+        perf = PollyPerformer({'beak': 17, 'body': 10, 'lights': [24]}, sink, light=light,
+                              body_factory=lambda pins: seen.append(pins) or FakeBody(log),
+                              clock=clock, sleep=clock.sleep, **kw)
+        perf.perform(b'RIFF', [[0.1, 0.2]], 0.3)
+        return log, light, seen[0]
+
+    def test_light_on_while_talking_and_moving_then_off(self):
+        log, light, pins = self.perform()
+        self.assertNotIn('lights', pins)
+        self.assertEqual(light.reasons, set())
+        self.assertLess(log.index(('light', 'hold', 'talking')), log.index(('body', 'on')))
+        self.assertIn(('light', 'hold', 'moving'), log)
+        self.assertEqual(log[-2:], [('light', 'release', 'moving'), ('light', 'release', 'talking')])
+
+    def test_body_can_stay_still_while_beak_talks(self):
+        log, light, _ = self.perform(move_while_talking=False)
+        self.assertNotIn(('body', 'on'), log)
+        self.assertNotIn(('light', 'hold', 'moving'), log)
+        self.assertIn(('beak', 'on'), log)
+        self.assertIn(('light', 'hold', 'talking'), log)
 
 
 class FakeLms:

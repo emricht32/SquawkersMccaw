@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from birdpi_roles import route, validate_comedy, RoutingError
 from lms_gate import build_gate, make_client, GateUnavailable
-from polly_performer import PollyPerformer, AplaySink, LmsSink
+from polly_performer import PollyPerformer, AplaySink, LmsSink, Light
 import chirp_engine
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -69,12 +69,15 @@ def build_sink(cfg):
     return sink,player['playerid']
 
 
-def build_performer(cfg, sink):
+def build_performer(cfg, sink, light=None):
     beak=cfg.get('beak',{})
-    return PollyPerformer(load_pins(cfg),sink,
+    pins=load_pins(cfg)
+    return PollyPerformer(pins,sink,
                           audio_latency_s=float(beak.get('audio_latency_s',0.0)),
                           max_open_s=float(beak.get('max_open_s',0.4)),
-                          min_closed_s=float(beak.get('min_closed_s',0.06)))
+                          min_closed_s=float(beak.get('min_closed_s',0.06)),
+                          light=light if light is not None else Light(pins),
+                          move_while_talking=cfg.get('body',{}).get('move_while_talking',True) is not False)
 
 
 @contextlib.contextmanager
@@ -141,11 +144,11 @@ def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=No
     return result
 
 
-def play_roast(cfg, db_path, tags, listeners, session, tts_url, address=None):
+def play_roast(cfg, db_path, tags, listeners, session, tts_url, address=None, light=None):
     count=cfg['bird_count']
     sink,polly_id=build_sink(cfg)
     gate=build_gate(count,cfg.get('lms'),exclude_ids=[polly_id] if polly_id else [])
-    performer=build_performer(cfg,sink)
+    performer=build_performer(cfg,sink,light)
     return roast(count,db_path,tags,listeners,session,tts_url,True,gate,performer,
                  float(cfg.get('queue',{}).get('polly_max_wait_s',300)),address)
 

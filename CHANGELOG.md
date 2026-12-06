@@ -14,6 +14,9 @@ All notable changes to this project are documented here. Follow semantic version
 - One project README: `src/birdpi-ai-starter/README_V10.md` merged into the root `README.md` (new "Polly (Pi 5)" section).
 
 ### Changed
+- **Polly's beak, body and light are separate.** Beak = talking, body = moving (while talking; `body.move_while_talking`), light = talking or moving, plus a "heard you" signal from the moment the voice service accepts a roast until it's done. Before, her light never came on. Song birds are unchanged.
+
+### Changed
 - Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.
 - The profile template moved to `friends/profile.example.json`, so the repo no longer creates an empty `friends/self` person.
 
