@@ -6,7 +6,7 @@ from pathlib import Path
 
 from song_requests import SongCatalog, find_lms_track, request_song
 from voice_intents import parse_intent
-from voice_service import HELP_TEXT, VoiceService, vision_people
+from voice_service import HELP_TEXT, REPEAT_SNARK, VoiceService, snark, vision_people
 
 SONGS = json.loads((Path(__file__).resolve().parents[3] / 'config_multi_song_with_triggers.json').read_text())['songs']
 
@@ -137,6 +137,19 @@ class FakeClock:
         return self.t
 
 
+class Dice:
+    """random() always returns `roll`; choice() picks the first option."""
+
+    def __init__(self, roll):
+        self.roll = roll
+
+    def random(self):
+        return self.roll
+
+    def choice(self, options):
+        return options[0]
+
+
 class VoiceServiceTest(unittest.TestCase):
     def make(self, count=4, adult=True, **kw):
         self.roasts, self.songs, self.clock = [], [], FakeClock()
@@ -200,9 +213,9 @@ class VoiceServiceTest(unittest.TestCase):
     def test_chatter_is_ignored(self):
         self.assertIsNone(self.make().handle('what a nice party'))
 
-    def make_talker(self, spoken='Jon, nice shirt.', played=True):
+    def make_talker(self, spoken='Jon, nice shirt.', played=True, roll=0.99, adult=True):
         self.said = []
-        svc = self.make(say_fn=lambda text: self.said.append(text) or {'played': True})
+        svc = self.make(adult=adult, say_fn=lambda text: self.said.append(text) or {'played': True}, rng=Dice(roll))
         svc.roast_fn = lambda *a: {'played': played, 'spoken': spoken}
         return svc
 
@@ -245,6 +258,28 @@ class VoiceServiceTest(unittest.TestCase):
         svc.handle('what was that')
         self.clock.t += 5
         self.assertEqual(svc.handle('polly help')['ignored'], 'polly_busy')
+
+    def test_sometimes_a_repeat_comes_with_attitude(self):
+        svc = self.make_talker(spoken='Jon, nice shirt', roll=0.1)
+        svc.handle('hey polly roast me')
+        self.clock.t += 5
+        self.assertEqual(svc.handle('what was that'), {'repeat': 'Are you deaf? I said: Jon, nice shirt.'})
+        self.clock.t += 5
+        svc.handle('what did you say')
+        self.assertEqual(self.said[-1], 'Are you deaf? I said: Jon, nice shirt.')
+
+    def test_no_attitude_without_adult_mode_or_when_dice_say_no(self):
+        svc = self.make_talker(roll=0.1, adult=False)
+        svc.last_said = ('Update installed.', self.clock())
+        self.assertEqual(svc.handle('what was that'), {'repeat': 'Update installed.'})
+        svc = self.make_talker(roll=0.3)
+        svc.last_said = ('Nice shirt.', self.clock())
+        self.assertEqual(svc.handle('what was that'), {'repeat': 'Nice shirt.'})
+
+    def test_every_snark_line_includes_the_text(self):
+        for template in REPEAT_SNARK:
+            self.assertEqual(template.count('{text}'), 1, template)
+        self.assertEqual(snark('Nice shirt!', Dice(0)), 'Are you deaf? I said: Nice shirt!')
 
     def test_roast_uses_who_the_camera_sees(self):
         svc = self.make(vision_fn=lambda: ({'jon': 'Jon', 'sam': 'Sam'}, 'jon'))

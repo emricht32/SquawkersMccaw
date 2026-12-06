@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import queue
+import random
 import sys
 import threading
 import time
@@ -39,6 +40,23 @@ REPO_DIR = BASE_DIR.parent.parent
 SONGS_PATH = REPO_DIR / 'config_multi_song_with_triggers.json'
 # Stub until the real help (BACKLOG VOC-12) exists.
 HELP_TEXT = "Say, hey Polly, roast me. If you missed it, ask, what was that? More tricks coming soon."
+# Every so often a repeat comes with attitude (adult mode only). {text} is her previous line.
+REPEAT_SNARK = [
+    "Are you deaf? I said: {text}",
+    "Turn up your hearing aid. I said: {text} Dummy.",
+    "Ugh. Fine. {text}",
+    "Clean out your ears. {text}",
+    "I'll say it slower for you. {text}",
+    "Seriously? {text} Try to keep up.",
+    "Pay attention this time. {text}",
+    "Polly said: {text} And Polly doesn't usually say things twice.",
+]
+
+
+def snark(text, rng):
+    if text and text[-1] not in '.!?':
+        text += '.'
+    return rng.choice(REPEAT_SNARK).format(text=text)
 
 
 def _spawn(fn):
@@ -63,7 +81,7 @@ def vision_people(url, timeout=1.0):
 
 class VoiceService:
     def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
-                 vision_fn=None, voiceprints=None, light=None, say_fn=None):
+                 vision_fn=None, voiceprints=None, light=None, say_fn=None, rng=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
@@ -85,6 +103,8 @@ class VoiceService:
         self.clock = clock
         self.cooldown_s = float(self.voice.get('cooldown_s', 3.0))
         self.repeat_window_s = float(self.voice.get('repeat_window_s', 30.0))
+        self.repeat_snark_chance = float(self.voice.get('repeat_snark_chance', 0.3))
+        self.rng = rng or random.Random()
         self.last_said = None  # (text, when): what "what was that?" repeats
         self._last = {}
         self._roast_busy = threading.Lock()
@@ -164,14 +184,19 @@ class VoiceService:
         if not self.last_said or self.clock() - self.last_said[1] > self.repeat_window_s:
             return {'ignored': 'nothing_to_repeat', 'kind': 'repeat'}
         text = self.last_said[0]
+        if self.voice.get('adult_mode') is True and self.rng.random() < self.repeat_snark_chance:
+            line = snark(text, self.rng)
+        else:
+            line = text
 
         def work():
-            result = self.say_fn(text)
-            log.info('Repeat: played=%s text=%r', result.get('played'), text)
+            result = self.say_fn(line)
+            log.info('Repeat: played=%s text=%r', result.get('played'), line)
+            # Remember the original, so asking again doesn't nest the snark.
             return {**result, 'spoken': text}
         if not self._perform('repeat', work):
             return {'ignored': 'polly_busy', 'kind': 'repeat'}
-        return {'repeat': text}
+        return {'repeat': line}
 
     def _help(self):
         route(self.count, 'polly', 'comedy')

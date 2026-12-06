@@ -9,7 +9,7 @@ All notable changes to this project are documented here. Follow semantic version
 - `birdpi_bridge.py roast --address NAME` for testing.
 - **Voice recognition: Polly names the person who asked.** With `--vision`, setup also downloads the Vosk speaker model. `voice_id.py enroll <id>` saves voiceprints to `friends/<id>/voice.json`; each "roast me" is matched to a voice and the name is used only if that person's face is in view (unknown, short or out-of-view voices: no name). Without any voiceprints, the closest recognized face is named as before.
 - `voice_id.py enroll <id> --file clip.wav` (and `test --file`) enroll from recorded clips; the README has the ffmpeg command to pull the audio out of a video and a read-aloud script to send people.
-- **"What was that?"** Shortly after Polly speaks (30 s, `voice.repeat_window_s`), "what was that / what did you say / say that again / come again / pardon" makes her repeat her last line. No name needed; replayed from the audio cache; not counted as a new joke.
+- **"What was that?"** Shortly after Polly speaks (30 s, `voice.repeat_window_s`), "what was that / what did you say / say that again / come again / pardon" makes her repeat her last line. No name needed; replayed from the audio cache; not counted as a new joke. In adult mode about 1 in 3 repeats is snarky ("Are you deaf? I said: ..."; `voice.repeat_snark_chance`).
 - **Help (stub):** "Polly, help" / "Polly, what can you do?" says one placeholder line. Real help is VOC-13.
 
 ### Docs

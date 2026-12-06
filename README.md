@@ -246,7 +246,7 @@ So the light comes on right away when she hears you, stays on while she thinks a
 | Say | Polly does |
 |---|---|
 | "Hey Polly, roast me", "Polly, give me your worst", "Polly want a cracker?", an insult with her name | a roast (adult mode only) |
-| "What was that?", "What did you say?", "Say that again", "Come again?", "Pardon?", "I didn't catch that" | repeats her last line, if she spoke in the last 30 s (`voice.repeat_window_s`). No name needed. |
+| "What was that?", "What did you say?", "Say that again", "Come again?", "Pardon?", "I didn't catch that" | repeats her last line, if she spoke in the last 30 s (`voice.repeat_window_s`). No name needed. In adult mode, about 1 in 3 repeats comes with attitude ("Turn up your hearing aid. I said: ... Dummy."; `voice.repeat_snark_chance`, 0 to turn off; lines in `REPEAT_SNARK` in `voice_service.py`). |
 | "Polly, help", "Polly, what can you do?" | a short help line (placeholder; real help is VOC-13 in the backlog) |
 | "José, play Wellerman", "Hey José, play a song" | José sings (4/5 birds only) |
 

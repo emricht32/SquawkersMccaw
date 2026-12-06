@@ -195,7 +195,7 @@ Legend: `[ ]` not done · `[x]` done · P0 foundation · P1 enabling · P2 enter
 - [ ] VOC-09 Implement voice error-reporting command (30)
 - [ ] VOC-10 Prevent birds from triggering their own commands (30)
 - [ ] VOC-11 Test commands with background music and noise (30)
-- [ ] VOC-12 "What was that?" repeat (20) — **code done 2026-12-05** (Mac-tested): "what was that / what did you say / say that again / come again / pardon / I didn't catch that" (no name needed) within `voice.repeat_window_s` (30 s) replays her last spoken line from the audio cache, light on, not counted as a new joke. **Awaiting Pi:** check it doesn't trigger on party chatter; tune phrases/window.
+- [ ] VOC-12 "What was that?" repeat (20) — **code done 2026-12-05** (Mac-tested): "what was that / what did you say / say that again / come again / pardon / I didn't catch that" (no name needed) within `voice.repeat_window_s` (30 s) replays her last spoken line from the audio cache, light on, not counted as a new joke. Adult mode: ~1 in 3 repeats snarky (`voice.repeat_snark_chance` 0.3, `REPEAT_SNARK` lines). **Awaiting Pi:** check it doesn't trigger on party chatter; tune phrases/window.
 - [ ] VOC-13 Help (30) — **stub 2026-12-05:** "Polly, help / what can you do / how does this work / what can I say" says one fixed line (`HELP_TEXT` in `voice_service.py`). To do: decide the content (list of commands, maybe tailored to adult mode / vision / who's enrolled), keep it short and in character, maybe a second "tell me more" level; README section to match.
 
 ### TST — Testing & Development Tools (P1)
