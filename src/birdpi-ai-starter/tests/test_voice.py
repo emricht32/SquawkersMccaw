@@ -6,7 +6,7 @@ from pathlib import Path
 
 from song_requests import SongCatalog, find_lms_track, request_song
 from voice_intents import parse_intent
-from voice_service import VoiceService, vision_people
+from voice_service import HELP_TEXT, VoiceService, vision_people
 
 SONGS = json.loads((Path(__file__).resolve().parents[3] / 'config_multi_song_with_triggers.json').read_text())['songs']
 
@@ -70,6 +70,22 @@ class IntentTest(unittest.TestCase):
         intent = parse_intent('hey hosay play wellerman', catalog())
         self.assertEqual(title(intent), 'Wellerman')
         self.assertIsNone(parse_intent('hey bob play wellerman', catalog(), jose_aliases=['jose']))
+
+    def test_repeat_needs_no_name(self):
+        for text in ('what was that', 'What did you say?', "Huh, what'd you say?", 'say that again',
+                     'come again', 'polly repeat that', "I didn't catch that", 'one more time please', 'pardon?'):
+            intent = parse_intent(text, catalog())
+            self.assertEqual(intent.kind if intent else None, 'repeat', text)
+
+    def test_help_needs_polly(self):
+        for text in ('polly help', 'hey polly what can you do', 'polly how does this work', 'polly what can i say'):
+            self.assertEqual(parse_intent(text, catalog()).kind, 'help', text)
+        for text in ('help', 'what can you do', 'jose help'):
+            self.assertIsNone(parse_intent(text, catalog()), text)
+
+    def test_roast_wins_over_repeat_and_help(self):
+        self.assertEqual(parse_intent('what did you say polly you idiot', catalog()).kind, 'roast')
+        self.assertEqual(parse_intent('polly help me roast him', catalog()).kind, 'roast')
 
 
 class FakeLms:
@@ -183,6 +199,52 @@ class VoiceServiceTest(unittest.TestCase):
 
     def test_chatter_is_ignored(self):
         self.assertIsNone(self.make().handle('what a nice party'))
+
+    def make_talker(self, spoken='Jon, nice shirt.', played=True):
+        self.said = []
+        svc = self.make(say_fn=lambda text: self.said.append(text) or {'played': True})
+        svc.roast_fn = lambda *a: {'played': played, 'spoken': spoken}
+        return svc
+
+    def test_repeat_says_the_last_line_again(self):
+        svc = self.make_talker()
+        svc.handle('hey polly roast me')
+        self.clock.t += 10
+        self.assertEqual(svc.handle('what was that'), {'repeat': 'Jon, nice shirt.'})
+        self.assertEqual(self.said, ['Jon, nice shirt.'])
+        self.clock.t += 5
+        svc.handle('say that again')
+        self.assertEqual(self.said, ['Jon, nice shirt.'] * 2)
+
+    def test_nothing_to_repeat_when_too_late_or_nothing_played(self):
+        svc = self.make_talker()
+        self.assertEqual(svc.handle('what was that')['ignored'], 'nothing_to_repeat')
+        svc.handle('hey polly roast me')
+        self.clock.t += 31
+        self.assertEqual(svc.handle('what did you say')['ignored'], 'nothing_to_repeat')
+        silent = self.make_talker(played=False)
+        silent.handle('hey polly roast me')
+        self.clock.t += 5
+        self.assertEqual(silent.handle('what was that')['ignored'], 'nothing_to_repeat')
+        self.assertEqual(self.said, [])
+
+    def test_help_is_a_stub_line(self):
+        svc = self.make_talker()
+        self.assertEqual(svc.handle('polly what can you do'), {'help': HELP_TEXT})
+        self.assertEqual(self.said, [HELP_TEXT])
+        self.clock.t += 5
+        svc.handle('what was that')
+        self.assertEqual(self.said, [HELP_TEXT, HELP_TEXT])
+
+    def test_repeat_and_help_wait_their_turn(self):
+        svc = self.make_talker()
+        svc.handle('hey polly roast me')
+        pending = []
+        svc.spawn = pending.append
+        self.clock.t += 5
+        svc.handle('what was that')
+        self.clock.t += 5
+        self.assertEqual(svc.handle('polly help')['ignored'], 'polly_busy')
 
     def test_roast_uses_who_the_camera_sees(self):
         svc = self.make(vision_fn=lambda: ({'jon': 'Jon', 'sam': 'Sam'}, 'jon'))

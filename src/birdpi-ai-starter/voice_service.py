@@ -2,6 +2,8 @@
 """Voice triggers for the show.
 
   "Hey Polly, roast me" / "Fuck you Polly" / "Polly want a cracker?"  -> Polly roast
+  "What was that?" / "What did you say?" (soon after she spoke)     -> Polly repeats her last line
+  "Polly, help" / "Polly, what can you do?"                          -> Polly help (stub)
   "Hey José, play a song" / "José play Wellerman"                    -> José song via LMS
 
 Runs on Polly's host with a USB mic. Roasts go through birdpi_bridge (role checks,
@@ -35,6 +37,8 @@ log = logging.getLogger('birdpi.voice')
 BASE_DIR = Path(__file__).resolve().parent
 REPO_DIR = BASE_DIR.parent.parent
 SONGS_PATH = REPO_DIR / 'config_multi_song_with_triggers.json'
+# Stub until the real help (BACKLOG VOC-12) exists.
+HELP_TEXT = "Say, hey Polly, roast me. If you missed it, ask, what was that? More tricks coming soon."
 
 
 def _spawn(fn):
@@ -59,13 +63,14 @@ def vision_people(url, timeout=1.0):
 
 class VoiceService:
     def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
-                 vision_fn=None, voiceprints=None, light=None):
+                 vision_fn=None, voiceprints=None, light=None, say_fn=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
         self.catalog = catalog
         self.roast_fn = roast_fn or self._default_roast
         self.song_fn = song_fn or self._default_song
+        self.say_fn = say_fn or self._default_say
         vision = cfg.get('vision', {})
         if vision_fn is None:
             url = vision.get('url', 'http://127.0.0.1:8090')
@@ -79,6 +84,8 @@ class VoiceService:
         self.spawn = spawn
         self.clock = clock
         self.cooldown_s = float(self.voice.get('cooldown_s', 3.0))
+        self.repeat_window_s = float(self.voice.get('repeat_window_s', 30.0))
+        self.last_said = None  # (text, when): what "what was that?" repeats
         self._last = {}
         self._roast_busy = threading.Lock()
 
@@ -91,7 +98,13 @@ class VoiceService:
             return {'ignored': 'cooldown', 'kind': intent.kind}
         self._last[intent.kind] = self.clock()
         try:
-            return self._roast(intent, voice) if intent.kind == 'roast' else self._song(intent)
+            if intent.kind == 'roast':
+                return self._roast(intent, voice)
+            if intent.kind == 'repeat':
+                return self._repeat()
+            if intent.kind == 'help':
+                return self._help()
+            return self._song(intent)
         except (RoutingError, GateUnavailable) as exc:
             log.warning('%s request %r refused: %s', intent.kind, transcript, exc)
             return {'error': str(exc), 'kind': intent.kind}
@@ -108,31 +121,63 @@ class VoiceService:
         # Only name someone the voice AND the camera agree on; a wrong name is worse than none.
         return listeners, people.get(speaker)
 
+    def _perform(self, kind, work):
+        """Run work() in the background as Polly's one performance; the light says she heard."""
+        if not self._roast_busy.acquire(blocking=False):
+            return False
+        self.light.hold('heard')
+
+        def run():
+            try:
+                result = work()
+                if result.get('played') and result.get('spoken'):
+                    self.last_said = (result['spoken'], self.clock())
+            except Exception:
+                log.exception('%s failed', kind)
+            finally:
+                self.light.release('heard')
+                # Cooldown counts from the end so Polly's own echo can't re-trigger her.
+                self._last[kind] = self.clock()
+                self._roast_busy.release()
+        self.spawn(run)
+        return True
+
     def _roast(self, intent, voice=None):
         route(self.count, 'polly', 'comedy')
         # Voice only supplies the challenge; permission for adult roasts is the operator's call.
         if self.voice.get('adult_mode') is not True:
             return {'ignored': 'adult_mode_off', 'kind': 'roast'}
-        if not self._roast_busy.acquire(blocking=False):
-            return {'ignored': 'polly_busy', 'kind': 'roast'}
         tags = ','.join(['adult_mode', *sorted(intent.tags)])
-        self.light.hold('heard')
 
-        def run():
-            try:
-                listeners, address = self.audience(voice)
-                result = self.roast_fn(tags, listeners, address)
-                log.info('Roast result: played=%s reason=%s listeners=%s addressed=%s',
-                         result.get('played'), result.get('reason'), listeners, address)
-            except Exception:
-                log.exception('Roast failed')
-            finally:
-                self.light.release('heard')
-                # Cooldown counts from the end so Polly's own echo can't re-trigger her.
-                self._last['roast'] = self.clock()
-                self._roast_busy.release()
-        self.spawn(run)
+        def work():
+            listeners, address = self.audience(voice)
+            result = self.roast_fn(tags, listeners, address)
+            log.info('Roast result: played=%s reason=%s listeners=%s addressed=%s',
+                     result.get('played'), result.get('reason'), listeners, address)
+            return result
+        if not self._perform('roast', work):
+            return {'ignored': 'polly_busy', 'kind': 'roast'}
         return {'roast': tags}
+
+    def _repeat(self):
+        route(self.count, 'polly', 'comedy')
+        if not self.last_said or self.clock() - self.last_said[1] > self.repeat_window_s:
+            return {'ignored': 'nothing_to_repeat', 'kind': 'repeat'}
+        text = self.last_said[0]
+
+        def work():
+            result = self.say_fn(text)
+            log.info('Repeat: played=%s text=%r', result.get('played'), text)
+            return {**result, 'spoken': text}
+        if not self._perform('repeat', work):
+            return {'ignored': 'polly_busy', 'kind': 'repeat'}
+        return {'repeat': text}
+
+    def _help(self):
+        route(self.count, 'polly', 'comedy')
+        if not self._perform('help', lambda: {**self.say_fn(HELP_TEXT), 'spoken': HELP_TEXT}):
+            return {'ignored': 'polly_busy', 'kind': 'help'}
+        return {'help': HELP_TEXT}
 
     def _song(self, intent):
         route(self.count, 'jose', 'sing')
@@ -147,6 +192,10 @@ class VoiceService:
         session = 'voice-' + time.strftime('%Y%m%d')
         return birdpi_bridge.play_roast(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), tags, listeners, session,
                                         self.voice.get('tts_url', 'http://127.0.0.1:8081'), address, self.light)
+
+    def _default_say(self, text):
+        return birdpi_bridge.play_say(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), text,
+                                      self.voice.get('tts_url', 'http://127.0.0.1:8081'), 30.0, self.light)
 
     def _default_song(self, song):
         lms_cfg = self.cfg.get('lms', {})

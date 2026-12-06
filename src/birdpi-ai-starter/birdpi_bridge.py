@@ -125,11 +125,12 @@ def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=No
     if not play:
         return {'selected':ch,'route':vars(target),'audio_cues':None,'recorded':False,'played':False}
     # Synthesize before taking the gate so a slow Piper call never holds the shared bird.
-    wav,meta,key=chirp_engine.render(db,'polly',addressed(address,ch['text']),tts_url,ch['id'])
+    spoken=addressed(address,ch['text'])
+    wav,meta,key=chirp_engine.render(db,'polly',spoken,tts_url,ch['id'])
     cues={'duration':meta.get('duration'),'singing_ranges':meta.get('singing_ranges',[]),
           'voice_model':meta.get('voice_model'),'speaker_id':meta.get('speaker_id'),'cache_key':key}
     result={'selected':ch,'route':vars(target),'audio_cues':cues,'recorded':False,'played':False,
-            'gate':gate.kind,'addressed':address}
+            'gate':gate.kind,'addressed':address,'spoken':spoken}
     perf=_perform_exclusive(gate,performer,wav,cues['singing_ranges'],cues['duration'],max_wait_s)
     if perf is None:
         result['reason']='song_playing'
@@ -171,7 +172,7 @@ def say(text, db_path, tts_url, performer, others_playing=lambda: [], max_wait_s
     return result
 
 
-def play_say(cfg, db_path, text, tts_url, max_wait_s):
+def play_say(cfg, db_path, text, tts_url, max_wait_s, light=None):
     sink,polly_id=build_sink(cfg)
     others_playing=lambda: []
     if polly_id:
@@ -185,7 +186,7 @@ def play_say(cfg, db_path, text, tts_url, max_wait_s):
         # Synthesis and waiting take time; check again at the moment LMS is told to play.
         sink.before_play=refuse_if_synced
         others_playing=lambda: [p for p in client.playing_players() if p!=polly_id]
-    return say(text,db_path,tts_url,build_performer(cfg,sink),others_playing,max_wait_s)
+    return say(text,db_path,tts_url,build_performer(cfg,sink,light),others_playing,max_wait_s)
 
 
 def main(argv=None):

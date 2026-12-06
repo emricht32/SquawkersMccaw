@@ -110,6 +110,7 @@ class BridgeRoastTest(unittest.TestCase):
         result = birdpi_bridge.roast(4, self.db, 'adult_mode,direct_insult', ['jon'], 's1', 'http://x', True,
                                      Gate(), Performer(), 0.0, 'Jon')
         self.assertEqual(self.render.call_args.args[2], 'Jon, nice shirt, did it come free with the haircut?')
+        self.assertEqual(result['spoken'], 'Jon, nice shirt, did it come free with the haircut?')
         self.assertEqual(result['addressed'], 'Jon')
         heard = chirp_engine.connect(self.db).execute('SELECT listener_id FROM listeners').fetchall()
         self.assertEqual([r[0] for r in heard], ['jon'])

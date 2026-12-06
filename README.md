@@ -242,6 +242,16 @@ Polly's three outputs (pins in `config_single_bird.json`: `beak`, `body`, `light
 
 So the light comes on right away when she hears you, stays on while she thinks and talks, and goes off when she's finished. Ignored commands (adult mode off, already busy) don't light it. The light pins are only held while lit. The song birds still use their old behaviour (singing also moves the body and lights the spotlight).
 
+### Voice commands
+| Say | Polly does |
+|---|---|
+| "Hey Polly, roast me", "Polly, give me your worst", "Polly want a cracker?", an insult with her name | a roast (adult mode only) |
+| "What was that?", "What did you say?", "Say that again", "Come again?", "Pardon?", "I didn't catch that" | repeats her last line, if she spoke in the last 30 s (`voice.repeat_window_s`). No name needed. |
+| "Polly, help", "Polly, what can you do?" | a short help line (placeholder; real help is VOC-13 in the backlog) |
+| "José, play Wellerman", "Hey José, play a song" | José sings (4/5 birds only) |
+
+The light comes on as soon as she accepts a command. A repeat isn't counted as a new joke.
+
 ### Who is Polly roasting?
 The camera sees who is there; the voice tells who asked.
 - **Name:** Polly names the person who asked, only if their **voice** matches their voiceprint **and** their **face** is in view. Otherwise she roasts without a name: at a party a wrong name is worse than none.
