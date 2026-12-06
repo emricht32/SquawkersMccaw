@@ -3,8 +3,8 @@
 Audio goes through a sink: LmsSink (Polly's own LMS/Squeezelite player) or
 AplaySink (local ALSA fallback). Three separate outputs: the beak is talking, the
 body is moving, and the light is on while she talks, moves, or has just heard a
-command. All are switched off on exit, and pins are released so the song daemon
-can reuse them on a shared bird.
+command. Pins are claimed once per process and always left driven off: a released
+Pi 5 pin floats, which can leave a light or motor on.
 """
 import logging
 import os
@@ -19,20 +19,37 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 log = logging.getLogger('birdpi.performer')
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_bodies = {}
+_bodies_lock = threading.Lock()
+
+
+def body_pins(pins):
+    """Beak and body pins only; the light is driven separately by Light."""
+    return {k: v for k, v in (pins or {}).items() if k not in ('lights', 'light')}
 
 
 def default_body_factory(pins):
-    if SRC_DIR not in sys.path:
-        sys.path.append(SRC_DIR)
-    from roast.body import BirdBody
-    return BirdBody(pins)
+    """One BirdBody per pin set per process, so pins stay claimed between performances."""
+    key = tuple(sorted((k, str(v)) for k, v in pins.items()))
+    with _bodies_lock:
+        if key not in _bodies:
+            if SRC_DIR not in sys.path:
+                sys.path.append(SRC_DIR)
+            from roast.body import BirdBody
+            _bodies[key] = BirdBody(pins)
+        return _bodies[key]
 
 
-def default_led_factory(pin):
-    if SRC_DIR not in sys.path:
-        sys.path.append(SRC_DIR)
-    from roast.body import _make_led
-    return _make_led(pin)
+def default_led_factory(pin, active_high=True):
+    try:
+        from gpiozero import LED
+    except ImportError:
+        return None
+    try:
+        return LED(pin, active_high=active_high, initial_value=False)
+    except Exception as exc:
+        log.warning('Could not open light GPIO %s: %s', pin, exc)
+        return None
 
 
 def light_pins(pins):
@@ -64,12 +81,14 @@ def _close(device):
 class Light:
     """Polly's light: on while any reason holds it ('heard', 'talking', 'moving').
 
-    The pins are opened only while lit, so other programs can use them while Polly is idle.
+    Once opened, the pins stay claimed and driven: a released Pi 5 pin floats, which can leave
+    the light on. active_high=False is for lights wired to turn on when the pin is low.
     """
 
-    def __init__(self, pins, led_factory=default_led_factory):
+    def __init__(self, pins, led_factory=default_led_factory, active_high=True):
         self.pins = light_pins(pins)
         self.led_factory = led_factory
+        self.active_high = active_high
         self.reasons = set()
         self.leds = []
         self.lock = threading.Lock()
@@ -78,10 +97,21 @@ class Light:
     def is_on(self):
         return bool(self.reasons)
 
+    def open(self):
+        """Claim the pins and drive the light off; retried later if a pin is busy."""
+        with self.lock:
+            self._open()
+
+    def _open(self):
+        if len(self.leds) < len(self.pins):
+            for led in self.leds:
+                _close(led)
+            self.leds = [led for led in (self.led_factory(p, self.active_high) for p in self.pins) if led]
+
     def hold(self, reason):
         with self.lock:
             if not self.reasons:
-                self.leds = [led for led in map(self.led_factory, self.pins) if led]
+                self._open()
                 for led in self.leds:
                     led.on()
             self.reasons.add(reason)
@@ -91,12 +121,11 @@ class Light:
             self.reasons.discard(reason)
             if self.reasons:
                 return
-            leds, self.leds = self.leds, []
-            for led in leds:
+            for led in self.leds:
                 try:
-                    _close(led)
+                    led.off()
                 except Exception:
-                    log.exception('Failed to release light %s', led)
+                    log.exception('Failed to switch off light %s', led)
 
 
 class AplaySink:
@@ -261,7 +290,7 @@ class PollyPerformer:
 
     def perform(self, wav, ranges, duration, abort=None):
         """Return {'played': bool, 'beak': 'gpio'|'unavailable', ...}; never leaves the beak on."""
-        body = self.body_factory({k: v for k, v in self.pins.items() if k not in ('lights', 'light')})
+        body = self.body_factory(body_pins(self.pins))
         beak = getattr(body, 'beak', None)
         result = {'played': False, 'beak': 'gpio' if beak else 'unavailable',
                   'aborted': False, 'audio': self.sink.name}
@@ -306,11 +335,12 @@ class PollyPerformer:
             result['played'] = ok and not result['aborted']
             return result
         finally:
-            for device in [beak, getattr(body, 'body', None)] + list(getattr(body, 'lights', []) or []):
+            for device in [beak, getattr(body, 'body', None)]:
                 try:
-                    _close(device)
+                    if device is not None:
+                        device.off()
                 except Exception:
-                    log.exception('Failed to release GPIO device %s', device)
+                    log.exception('Failed to switch off GPIO device %s', device)
             self.light.release('moving')
             self.light.release('talking')
             try:

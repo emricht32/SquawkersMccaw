@@ -69,6 +69,10 @@ def build_sink(cfg):
     return sink,player['playerid']
 
 
+def build_light(cfg):
+    return Light(load_pins(cfg),active_high=cfg.get('light',{}).get('active_high',True) is not False)
+
+
 def build_performer(cfg, sink, light=None):
     beak=cfg.get('beak',{})
     pins=load_pins(cfg)
@@ -76,7 +80,7 @@ def build_performer(cfg, sink, light=None):
                           audio_latency_s=float(beak.get('audio_latency_s',0.0)),
                           max_open_s=float(beak.get('max_open_s',0.4)),
                           min_closed_s=float(beak.get('min_closed_s',0.06)),
-                          light=light if light is not None else Light(pins),
+                          light=light if light is not None else build_light(cfg),
                           move_while_talking=cfg.get('body',{}).get('move_while_talking',True) is not False)
 
 

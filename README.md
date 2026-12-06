@@ -240,7 +240,9 @@ Polly's three outputs (pins in `config_single_bird.json`: `beak`, `body`, `light
 | body | moving | while she talks (`body.move_while_talking`, default `true`; set `false` in `config/birdpi_topology.local.json` to keep her still) |
 | light | "I'm on it" | while she talks or moves, **and** from the moment she accepts a voice command ("Hey Polly, roast me") until that roast is done |
 
-So the light comes on right away when she hears you, stays on while she thinks and talks, and goes off when she's finished. Ignored commands (adult mode off, already busy) don't light it. The light pins are only held while lit. The song birds still use their old behaviour (singing also moves the body and lights the spotlight).
+So the light comes on right away when she hears you, stays on while she thinks and talks, and goes off when she's finished. Ignored commands (adult mode off, already busy) don't light it. The song birds still use their old behaviour (singing also moves the body and lights the spotlight).
+
+The voice service claims all of Polly's pins at startup and keeps them driven off between performances (a released Pi 5 pin floats, which can leave a light or motor on). If the light is on while she's idle and off while she talks, it's wired the other way round: set `"light": {"active_high": false}` in `config/birdpi_topology.local.json` and restart `birdpi-voice`. Because the voice service owns the pins, a separate `birdpi_bridge.py say` (update announcements, manual tests) plays audio without moving the beak or lighting up.
 
 ### Voice commands
 | Say | Polly does |

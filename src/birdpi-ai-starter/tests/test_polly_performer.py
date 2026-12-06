@@ -5,7 +5,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-from polly_performer import AplaySink, Light, LmsSink, PollyPerformer, WavServer, aplay_command
+from polly_performer import (AplaySink, Light, LmsSink, PollyPerformer, WavServer, aplay_command, body_pins,
+                             default_body_factory)
 
 
 class FakeLed:
@@ -118,7 +119,14 @@ class AplayPerformerTest(unittest.TestCase):
 class LightTest(unittest.TestCase):
     def make(self, pins={'lights': [24, 25]}):
         self.log = []
-        return Light(pins, led_factory=lambda pin: FakeLed(self.log, pin))
+        self.leds = []
+
+        def factory(pin, active_high):
+            led = FakeLed(self.log, pin)
+            led.active_high = active_high
+            self.leds.append(led)
+            return led
+        return Light(pins, led_factory=factory)
 
     def test_on_while_any_reason_holds_it(self):
         light = self.make()
@@ -131,14 +139,35 @@ class LightTest(unittest.TestCase):
         self.assertFalse(light.is_on)
         self.assertEqual(self.log[2:], [(24, 'off'), (25, 'off')])
 
-    def test_pins_released_when_off_and_reopened_next_time(self):
-        opened = []
-        light = Light({'light': 5}, led_factory=lambda pin: opened.append(pin) or FakeLed([], pin))
+    def test_pins_stay_claimed_and_driven_off(self):
+        light = self.make()
+        light.open()
         for _ in range(2):
             light.hold('talking')
             light.release('talking')
-        self.assertEqual(opened, [5, 5])
+        self.assertEqual(len(self.leds), 2)
+        self.assertFalse(any(led.closed for led in self.leds))
+        self.assertEqual(self.log[-2:], [(24, 'off'), (25, 'off')])
+
+    def test_busy_pin_is_retried_next_time(self):
+        attempts = []
+
+        def factory(pin, active_high):
+            attempts.append(pin)
+            return FakeLed([], pin) if len(attempts) > 1 else None
+        light = Light({'light': 5}, led_factory=factory)
+        light.open()
         self.assertEqual(light.leds, [])
+        light.hold('heard')
+        self.assertEqual(len(light.leds), 1)
+        light.release('heard')
+        light.hold('heard')
+        self.assertEqual(attempts, [5, 5])
+
+    def test_active_low_wiring_is_passed_to_the_pins(self):
+        self.make()
+        Light({'lights': [24]}, led_factory=lambda pin, active_high: self.leds.append(active_high), active_high=False).open()
+        self.assertEqual(self.leds, [False])
 
     def test_releasing_unknown_reason_or_no_pins_is_harmless(self):
         light = self.make(pins={})
@@ -187,6 +216,22 @@ class OutputsTest(unittest.TestCase):
         self.assertNotIn(('light', 'hold', 'moving'), log)
         self.assertIn(('beak', 'on'), log)
         self.assertIn(('light', 'hold', 'talking'), log)
+
+    def test_beak_and_body_are_switched_off_not_released(self):
+        log, clock = [], FakeClock()
+        body = FakeBody(log)
+        sink = AplaySink(player_factory=lambda path: FakePlayer(clock, 0.2), clock=clock)
+        perf = PollyPerformer({}, sink, light=RecordingLight([]), body_factory=lambda pins: body,
+                              clock=clock, sleep=clock.sleep)
+        perf.perform(b'RIFF', [[0.0, 0.1]], 0.2)
+        self.assertFalse(body.beak.closed or body.body.closed)
+        self.assertEqual(log[-2:], [('beak', 'off'), ('body', 'off')])
+
+    def test_one_body_per_pin_set_per_process(self):
+        pins = body_pins({'beak': 917, 'body': 910, 'lights': [924]})
+        self.assertEqual(pins, {'beak': 917, 'body': 910})
+        self.assertIs(default_body_factory(pins), default_body_factory(dict(pins)))
+        self.assertIsNot(default_body_factory(pins), default_body_factory({'beak': 918}))
 
 
 class FakeLms:

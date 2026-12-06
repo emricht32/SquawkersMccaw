@@ -18,6 +18,9 @@ All notable changes to this project are documented here. Follow semantic version
 ### Changed
 - **Polly's beak, body and light are separate.** Beak = talking, body = moving (while talking; `body.move_while_talking`), light = talking or moving, plus a "heard you" signal from the moment the voice service accepts a roast until it's done. Before, her light never came on. Song birds are unchanged.
 
+### Fixed
+- **Polly's light stayed on after she talked.** Pins were released after each line, and a released Pi 5 pin floats. The voice service now claims the beak, body and light pins at startup and keeps them driven off. New `light.active_high` (default `true`) for lights wired to turn on when the pin is low.
+
 ### Changed
 - Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.
 - The profile template moved to `friends/profile.example.json`, so the repo no longer creates an empty `friends/self` person.

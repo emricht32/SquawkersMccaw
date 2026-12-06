@@ -28,7 +28,7 @@ from pathlib import Path
 import birdpi_bridge
 from birdpi_roles import RoutingError, route
 from lms_gate import GateUnavailable, make_client
-from polly_performer import Light
+from polly_performer import body_pins, default_body_factory
 from song_requests import SongCatalog, request_song
 from voice_id import VoicePrints, voiceprint
 from voice_intents import parse_intent
@@ -98,7 +98,7 @@ class VoiceService:
             voiceprints = VoicePrints(threshold=float(self.voice.get('speaker_threshold', 0.5)))
         self.voiceprints = voiceprints
         # One light per process: "heard you" and the performance share the same pins.
-        self.light = light if light is not None else Light(birdpi_bridge.load_pins(cfg))
+        self.light = light if light is not None else birdpi_bridge.build_light(cfg)
         self.spawn = spawn
         self.clock = clock
         self.cooldown_s = float(self.voice.get('cooldown_s', 3.0))
@@ -247,6 +247,9 @@ def main():
     cfg = birdpi_bridge.load_config(args.config)
     os.chdir(BASE_DIR)  # bridge paths (data/, voices/) are relative to the starter dir
     service = VoiceService(cfg, load_catalog(args.songs))
+    # Claim Polly's pins for good and drive them off, instead of leaving them floating until the first roast.
+    service.light.open()
+    default_body_factory(body_pins(birdpi_bridge.load_pins(cfg)))
     events = queue.Queue()
 
     if args.console:

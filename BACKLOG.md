@@ -104,6 +104,7 @@ New ideas go to **Inbox**, never into the active task.
 - Vision and the updater: `birdpi-vision` isn't in the updater's health check or rollback restart list (only `birdpi-tts`/`birdpi-voice`), so a broken vision change isn't caught or rolled back by itself. Add it once vision is proven on the Pi.
 - Vision: the AI camera's on-sensor person detection (IMX500) isn't used yet; faces are found on the CPU at 3 fps. Use the IMX500 to wake face matching only when a person is in view, if CPU/heat matters.
 - Vision: greet known people on arrival (needs Polly greeting lines; the library has none).
+- Pins: since 2026-12-05 `birdpi-voice` owns Polly's beak/body/light pins for good (fixes the light staying on). Side effect: `birdpi_bridge.py say` in another process (update announcements, manual tests) plays audio without beak or light. Fix by sending those lines to the voice service (small local endpoint or queue) instead of opening GPIO themselves.
 - Later: make deps/catalog/music updates reversible (per-release venv, transactional catalog) so they can move back from "manual" to automatic.
 - Pre-deploy check on the Mac: run unit tests before `git push origin HEAD:deploy/polly` (git alias or a tiny script; only if it's actually forgotten).
 - Voice admin later reuses the updater: "Polly, what version are you?" / "check for updates" → existing `voice_intents` → `systemctl start birdpi-update`.

@@ -10,6 +10,9 @@
   "body": {
     "move_while_talking": true
   },
+  "light": {
+    "active_high": true
+  },
   "queue": {
     "polly_max_wait_s": 300
   },

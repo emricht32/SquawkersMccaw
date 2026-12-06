@@ -249,6 +249,10 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(sink.device, 'plughw:CARD=Device_1,DEV=0')
         self.assertIsNone(birdpi_bridge.build_sink({'audio': {'output': 'aplay'}})[0].device)
 
+    def test_light_polarity_from_config(self):
+        self.assertTrue(birdpi_bridge.build_light({}).active_high)
+        self.assertFalse(birdpi_bridge.build_light({'light': {'active_high': False}}).active_high)
+
 
 if __name__ == '__main__':
     unittest.main()
