@@ -168,3 +168,15 @@ cython_debug/
 *.moved-aside
 DerivedData/
 xcuserdata/
+
+!setup_needs_testing/usr/lib/
+!setup_needs_testing/var/
+
+*.wav
+music/**/*.wav
+**/config_lms_host.json
+
+# Roast Master mode: downloaded models, venv, and enrolled face embeddings (biometric data)
+/models/
+/.roast-venv/
+/faces/

@@ -1,0 +1,14 @@
+[Unit]
+Description=BirdPi: install the deploy branch before the app starts
+Wants=network-online.target
+After=network-online.target
+Before=birdpi-tts.service birdpi-voice.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/birdpi-update boot
+# Long enough for a pip install; the app starts once this ends, pass or fail.
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=BirdPi: health-check the app after boot and roll back a bad update
+After=birdpi-update.service birdpi-tts.service birdpi-voice.service
+
+[Service]
+# exec, not oneshot: the ~2 min health check must not hold up boot completion.
+Type=exec
+ExecStart=/usr/bin/python3 /usr/local/sbin/birdpi-update verify
+RuntimeMaxSec=30min
+
+[Install]
+WantedBy=multi-user.target
