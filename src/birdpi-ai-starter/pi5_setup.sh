@@ -19,6 +19,8 @@ ADULT_MODE=""
 SONG_PLAYER=""
 MIC_DEVICE=""
 SPEAKER_DEVICE=""
+MIC_USB=""
+SPEAKER_USB=""
 VISION=0
 MUSIC_DIR="/srv/birdpi/music"
 VOSK_MODEL="vosk-model-small-en-us-0.15"
@@ -38,6 +40,9 @@ Options:
   --mic DEVICE           ALSA capture device for voice (default: ALSA default)
   --speaker DEVICE       ALSA playback device for Polly with --birds 1, e.g. plughw:CARD=X,DEV=0
                          (default: ALSA default, which is HDMI on a Pi 5)
+  --mic-usb VID:PID      Pin the USB mic to the fixed name PollyMic, whatever port it's in
+  --speaker-usb VID:PID  Pin the USB speaker to the fixed name PollySpeaker
+                         (IDs: for c in /proc/asound/card*/usbid; do echo "\$c: \$(cat \$c)"; done)
   --vision               AI camera face recognition + voice recognition: installs both, adds the
                          birdpi-vision service, and Polly roasts the person who asked by name
 EOF
@@ -53,6 +58,8 @@ while [[ $# -gt 0 ]]; do
         --song-player) SONG_PLAYER="$2"; shift 2 ;;
         --mic) MIC_DEVICE="$2"; shift 2 ;;
         --speaker) SPEAKER_DEVICE="$2"; shift 2 ;;
+        --mic-usb) MIC_USB="$2"; shift 2 ;;
+        --speaker-usb) SPEAKER_USB="$2"; shift 2 ;;
         --vision) VISION=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
@@ -70,6 +77,14 @@ fi
 if [[ "$BIRDS" == "5" && -z "$SONG_PLAYER" ]]; then
     SONG_PLAYER="birdpi-jose"
 fi
+for id in "$MIC_USB" "$SPEAKER_USB"; do
+    if [[ -n "$id" && ! "$id" =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
+        echo "ERROR: USB ids look like 08bb:2902 (see /proc/asound/card*/usbid), got: $id" >&2
+        exit 2
+    fi
+done
+[[ -n "$MIC_USB" ]] && MIC_DEVICE="plughw:CARD=PollyMic,DEV=0"
+[[ -n "$SPEAKER_USB" ]] && SPEAKER_DEVICE="plughw:CARD=PollySpeaker,DEV=0"
 USE_LMS=0
 AUDIO_OUTPUT=aplay
 if [[ "$BIRDS" == "5" ]]; then
@@ -137,6 +152,21 @@ if [[ "$VISION" == "1" ]]; then
         (cd "$REPO_DIR/models" && curl -fLO "https://alphacephei.com/vosk/models/$SPEAKER_MODEL.zip" \
             && unzip -q "$SPEAKER_MODEL.zip" && rm "$SPEAKER_MODEL.zip")
     fi
+fi
+
+pin_usb_audio() {
+    # USB audio devices get Device/Device_1 in plug-in order; a fixed name survives port and order changes.
+    local name="$1" id="$2"
+    echo "== $name = USB $id"
+    printf 'SUBSYSTEM=="sound", ACTION=="add", KERNEL=="card*", ATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", ATTR{id}="%s"\n' \
+        "${id%%:*}" "${id##*:}" "$name" | sudo tee "/etc/udev/rules.d/85-birdpi-$name.rules" >/dev/null
+}
+if [[ -n "$MIC_USB" || -n "$SPEAKER_USB" ]]; then
+    [[ -n "$MIC_USB" ]] && pin_usb_audio PollyMic "$MIC_USB"
+    [[ -n "$SPEAKER_USB" ]] && pin_usb_audio PollySpeaker "$SPEAKER_USB"
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --subsystem-match=sound --action=add
+    sudo udevadm settle
 fi
 
 echo "== per-device config -> config/birdpi_topology.local.json"
@@ -313,3 +343,8 @@ if [[ "$BIRDS" == "5" ]]; then
      disable LMS on José's Zero, and sync José/Michael/Fritz/Pierre in LMS. Do NOT sync birdpi-polly.
 EOF
 fi
+for pinned in ${MIC_USB:+PollyMic} ${SPEAKER_USB:+PollySpeaker}; do
+    if ! grep -q "\[$pinned " /proc/asound/cards 2>/dev/null; then
+        echo "  NOTE: $pinned isn't active yet (or the USB id is wrong). Reboot, then check: cat /proc/asound/cards"
+    fi
+done

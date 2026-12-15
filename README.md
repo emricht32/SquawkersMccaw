@@ -229,7 +229,15 @@ They are **not auto-detected**. Setup saves fixed ALSA names, and Polly uses exa
 | `voice.mic_device` | `--mic plughw:CARD=<name>,DEV=0` | `birdpi-voice` (`arecord`) |
 | `audio.aplay_device` | `--speaker plughw:CARD=<name>,DEV=0` | Polly's speech (`aplay`) |
 
-Find the names with `arecord -l` and `aplay -l`; test with `arecord -D <dev> -d 3 /tmp/t.wav` and `aplay -D <dev> /usr/share/sounds/alsa/Front_Center.wav`. Without a flag the device falls back to ALSA `default`, which on a Pi 5 plays to HDMI (`audio open error: Unknown error 524`) and may not record (`capture slave is not defined`). Re-run setup with new values after swapping hardware, or if two generic USB devices (`Device`, `Device_1`) swap names after a reboot (`cat /proc/asound/cards`).
+Find the names with `arecord -l` and `aplay -l`; test with `arecord -D <dev> -d 3 /tmp/t.wav` and `aplay -D <dev> /usr/share/sounds/alsa/Front_Center.wav`. Without a flag the device falls back to ALSA `default`, which on a Pi 5 plays to HDMI (`audio open error: Unknown error 524`) and may not record (`capture slave is not defined`).
+
+**Two generic USB audio devices swap names** (`Device`, `Device_1`) when you change ports or they're found in a different order; then Polly hears you, the light flashes, and nothing plays. Pin them by USB id instead, so the names never change:
+```bash
+for c in /proc/asound/card*/usbid; do echo "$c: $(cat $c)"; done   # which id is the mic, which the speaker
+./pi5_setup.sh --birds 1 --mic-usb 08bb:2902 --speaker-usb 0c76:1203 --adult-mode --vision
+sudo reboot
+```
+This writes `udev` rules (`/etc/udev/rules.d/85-birdpi-*.rules`) that name them `PollyMic` and `PollySpeaker`, and points the config at those names. Check with `cat /proc/asound/cards`. Re-run with new ids only when you swap in different hardware.
 
 ### Beak, body and light
 Polly's three outputs (pins in `config_single_bird.json`: `beak`, `body`, `lights`) are separate:
