@@ -20,6 +20,7 @@ All notable changes to this project are documented here. Follow semantic version
 
 ### Fixed
 - **Polly's light stayed on after she talked.** Pins were released after each line, and a released Pi 5 pin floats. The voice service now claims the beak, body and light pins at startup and keeps them driven off. New `light.active_high` (default `true`) for lights wired to turn on when the pin is low.
+- **Mic and speaker swapped after changing USB ports.** `pi5_setup.sh --mic-usb VID:PID --speaker-usb VID:PID` writes udev rules that give them the fixed ALSA names `PollyMic` and `PollySpeaker`, so port and plug-in order no longer matter.
 
 ### Changed
 - Recognition no longer requires `consent_to_recognition` (private birds); `profile.json` is optional and only sets the display name.
