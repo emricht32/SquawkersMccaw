@@ -244,7 +244,7 @@ Polly's three outputs (pins in `config_single_bird.json`: `beak`, `body`, `light
 
 | Output | Means | On when |
 |---|---|---|
-| beak | talking | follows her speech, syllable by syllable |
+| beak | talking | short bursts in time with her speech: one `beak.pulse_s` (0.05 s) burst at the start of each vowel, again every `beak.pulse_interval_s` (0.3 s) during long ones, at least `beak.min_gap_s` (0.15 s) apart so the spring can close |
 | body | moving | while she talks (`body.move_while_talking`, default `true`; set `false` in `config/birdpi_topology.local.json` to keep her still) |
 | light | "I'm on it" | while she talks or moves, **and** from the moment she accepts a voice command ("Hey Polly, roast me") until that roast is done |
 

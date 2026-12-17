@@ -19,6 +19,7 @@ All notable changes to this project are documented here. Follow semantic version
 - **Polly's beak, body and light are separate.** Beak = talking, body = moving (while talking; `body.move_while_talking`), light = talking or moving, plus a "heard you" signal from the moment the voice service accepts a roast until it's done. Before, her light never came on. Song birds are unchanged.
 
 ### Fixed
+- **Polly's beak motor was held on.** The beak is spring-loaded and only needs a short burst, but it was powered for up to 0.4 s per syllable with 60 ms gaps, so it looked stuck open. It now gets 0.05 s bursts at each vowel (`beak.pulse_s`), repeated every 0.3 s during long ones (`beak.pulse_interval_s`), at least 0.15 s apart (`beak.min_gap_s`). `beak.max_open_s` / `min_closed_s` are gone.
 - **Polly's light stayed on after she talked.** Pins were released after each line, and a released Pi 5 pin floats. The voice service now claims the beak, body and light pins at startup and keeps them driven off. New `light.active_high` (default `true`) for lights wired to turn on when the pin is low.
 - **Mic and speaker swapped after changing USB ports.** `pi5_setup.sh --mic-usb VID:PID --speaker-usb VID:PID` writes udev rules that give them the fixed ALSA names `PollyMic` and `PollySpeaker`, so port and plug-in order no longer matter.
 

@@ -272,14 +272,16 @@ class LmsSink:
 
 
 class PollyPerformer:
-    def __init__(self, pins, sink, audio_latency_s=0.0, max_open_s=0.4, min_closed_s=0.06,
+    def __init__(self, pins, sink, audio_latency_s=0.0, pulse_s=0.05, pulse_interval_s=0.3, min_gap_s=0.15,
                  tick_s=0.01, timeout_margin_s=2.0, body_factory=default_body_factory,
                  clock=time.monotonic, sleep=time.sleep, light=None, move_while_talking=True):
         self.pins = pins or {}
         self.sink = sink
         self.audio_latency_s = audio_latency_s
-        self.max_open_s = max_open_s
-        self.min_closed_s = min_closed_s
+        # The beak is spring-loaded: a short burst opens it and the spring closes it.
+        self.pulse_s = pulse_s
+        self.pulse_interval_s = pulse_interval_s
+        self.min_gap_s = min_gap_s
         self.tick_s = tick_s
         self.timeout_margin_s = timeout_margin_s
         self.body_factory = body_factory
@@ -306,8 +308,9 @@ class PollyPerformer:
             self.sink.start(wav_path, duration)
             start = self.clock()
             deadline = (duration or 0) + self.timeout_margin_s + self.sink.start_timeout_s
-            is_open = False
-            opened_at = closed_at = start
+            pulsing = False
+            pulsed_at = float('-inf')
+            pulsed_range = None
             while True:
                 done = self.sink.poll()
                 if done is not None:
@@ -319,14 +322,18 @@ class PollyPerformer:
                     self.sink.stop()
                     ok, err = False, None
                     break
-                pos = self.sink.position()
-                want = pos is not None and any(a <= pos - self.audio_latency_s < b for a, b in ranges)
-                if is_open and (not want or now - opened_at >= self.max_open_s):
-                    is_open, closed_at = False, now
+                if pulsing and now - pulsed_at >= self.pulse_s:
+                    pulsing = False
                     if beak:
                         beak.off()
-                elif not is_open and want and now - closed_at >= self.min_closed_s:
-                    is_open, opened_at = True, now
+                pos = self.sink.position()
+                current = None if pos is None else next(
+                    (i for i, (a, b) in enumerate(ranges) if a <= pos - self.audio_latency_s < b), None)
+                # One burst per vowel, more during long ones, never faster than the spring can close.
+                due = (current != pulsed_range and now - pulsed_at >= self.min_gap_s) or \
+                      now - pulsed_at >= self.pulse_interval_s
+                if current is not None and not pulsing and due:
+                    pulsing, pulsed_at, pulsed_range = True, now, current
                     if beak:
                         beak.on()
                 self.sleep(self.tick_s)

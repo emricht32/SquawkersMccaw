@@ -74,10 +74,50 @@ class AplayPerformerTest(unittest.TestCase):
         self.assertEqual(log.count(('beak', 'on')), 2)
         self.assertEqual(log[-2:], [('beak', 'off'), ('body', 'off')])
 
-    def test_max_open_is_enforced(self):
-        log, clock = [], FakeClock()
-        make(log, clock, FakePlayer(clock, 2.0), max_open_s=0.3).perform(b'RIFF', [[0.0, 1.5]], 2.0)
-        self.assertGreaterEqual(log.count(('beak', 'on')), 3)
+    def pulses(self, ranges, duration, **kw):
+        """[(on_time, off_time)] of the beak, using the fake clock."""
+        clock = FakeClock()
+        events = []
+
+        class TimedLed(FakeLed):
+            def on(self):
+                events.append(('on', clock.t))
+
+            def off(self):
+                events.append(('off', clock.t))
+        body = FakeBody([])
+        body.beak = TimedLed([], 'beak')
+        sink = AplaySink(player_factory=lambda path: FakePlayer(clock, duration), clock=clock)
+        PollyPerformer({}, sink, body_factory=lambda pins: body, clock=clock, sleep=clock.sleep, **kw) \
+            .perform(b'RIFF', ranges, duration)
+        result, opened = [], None
+        for state, t in events:
+            if state == 'on':
+                opened = t
+            elif opened is not None:
+                result.append((round(opened, 2), round(t, 2)))
+                opened = None
+        return result
+
+    def assertTimes(self, actual, expected):
+        """Equal within one 10 ms tick (the fake clock drifts a little in floating point)."""
+        self.assertEqual(len(actual), len(expected), actual)
+        for a, e in zip(actual, expected):
+            for x, y in zip(a if isinstance(a, tuple) else (a,), e if isinstance(e, tuple) else (e,)):
+                self.assertAlmostEqual(x, y, delta=0.011, msg=actual)
+
+    def test_each_vowel_gets_one_short_burst(self):
+        self.assertTimes(self.pulses([[0.1, 0.2], [0.5, 0.6]], 1.0), [(0.1, 0.15), (0.5, 0.55)])
+
+    def test_long_vowel_pulses_every_interval(self):
+        self.assertTimes([on for on, _ in self.pulses([[0.0, 1.0]], 1.2)], [0.0, 0.3, 0.6, 0.9])
+
+    def test_back_to_back_syllables_leave_time_for_the_spring(self):
+        self.assertTimes([on for on, _ in self.pulses([[0.0, 0.08], [0.1, 0.2], [0.3, 0.4]], 0.6)], [0.0, 0.15, 0.3])
+
+    def test_motor_never_held_longer_than_a_pulse(self):
+        for on, off in self.pulses([[0.0, 2.0], [2.05, 2.5]], 2.6, pulse_s=0.05):
+            self.assertLessEqual(off - on, 0.05 + 0.011)
 
     def test_abort_stops_and_not_played(self):
         log, clock = [], FakeClock()

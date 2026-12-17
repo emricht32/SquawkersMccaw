@@ -4,8 +4,9 @@
   "polly_pins_file": "../../config_single_bird.json",
   "beak": {
     "audio_latency_s": 0.0,
-    "max_open_s": 0.4,
-    "min_closed_s": 0.06
+    "pulse_s": 0.05,
+    "pulse_interval_s": 0.3,
+    "min_gap_s": 0.15
   },
   "body": {
     "move_while_talking": true

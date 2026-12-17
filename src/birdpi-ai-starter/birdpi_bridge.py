@@ -78,8 +78,9 @@ def build_performer(cfg, sink, light=None):
     pins=load_pins(cfg)
     return PollyPerformer(pins,sink,
                           audio_latency_s=float(beak.get('audio_latency_s',0.0)),
-                          max_open_s=float(beak.get('max_open_s',0.4)),
-                          min_closed_s=float(beak.get('min_closed_s',0.06)),
+                          pulse_s=float(beak.get('pulse_s',0.05)),
+                          pulse_interval_s=float(beak.get('pulse_interval_s',0.3)),
+                          min_gap_s=float(beak.get('min_gap_s',0.15)),
                           light=light if light is not None else build_light(cfg),
                           move_while_talking=cfg.get('body',{}).get('move_while_talking',True) is not False)
 
