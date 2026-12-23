@@ -3,7 +3,9 @@
 
 Stdlib only so it runs with the system python3 even if the app venv is broken.
 Installed outside the git checkout (e.g. /usr/local/sbin/birdpi-update).
-Updates are code only: dependency, catalog, music and setup changes are reported as
+After a healthy verify it updates its own script and systemd units from the verified
+commit (read from GitHub, not from the app user's checkout). The voice service imports
+the joke libraries itself. Dependency, music and setup changes are reported as
 "needs manual setup" because checking out an older commit cannot undo them.
 
   birdpi-update check     fetch + compare (updates only the private ref refs/birdpi/deploy);
@@ -25,6 +27,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -41,12 +44,13 @@ HISTORY_LIMIT = 20
 _STARTER = 'src/birdpi-ai-starter'
 # Changes here need a human (re-run pi5_setup.sh / install_updater.sh); reported, never run.
 DEFAULT_MANUAL_PATHS = [
-    f'{_STARTER}/requirements-pi5.txt', f'{_STARTER}/libraries/birdpi_comedy_library.json',
-    f'{_STARTER}/libraries/polly_greetings.json', 'music/',
+    f'{_STARTER}/requirements-pi5.txt', 'music/',
     f'{_STARTER}/pi5_setup.sh', f'{_STARTER}/install.sh', f'{_STARTER}/install_polly_voice.sh',
     f'{_STARTER}/setup_llm.sh', f'{_STARTER}/vision/install_vision.sh', f'{_STARTER}/voice/install_voice.sh',
-    f'{_STARTER}/birdpi_update.py', f'{_STARTER}/install_updater.sh', f'{_STARTER}/systemd/',
+    f'{_STARTER}/install_updater.sh',
 ]
+SELF_FILE = f'{_STARTER}/birdpi_update.py'
+SELF_UNITS = ['birdpi-update.service', 'birdpi-update-verify.service']
 # The message is appended as the last argument; runs as the app user.
 DEFAULT_ANNOUNCE = {'cwd': _STARTER, 'command': ['.venv/bin/python', 'birdpi_bridge.py', 'say', '--text']}
 
@@ -77,6 +81,9 @@ class Config:
     settle_seconds: float = 20.0
     manual_paths: list[str] = field(default_factory=lambda: list(DEFAULT_MANUAL_PATHS))
     announce: dict | None = field(default_factory=lambda: dict(DEFAULT_ANNOUNCE))
+    # Where install_updater.sh put the updater and its units; only existing files are replaced.
+    self_path: str | None = '/usr/local/sbin/birdpi-update'
+    units_dir: str | None = '/etc/systemd/system'
 
     def __post_init__(self):
         self.repo_dir = Path(self.repo_dir)
@@ -415,6 +422,9 @@ class System:
     def start(self, names: list[str]) -> None:
         self._systemctl('start', names)
 
+    def daemon_reload(self) -> None:
+        self._systemctl('daemon-reload', [])
+
 
 @dataclass
 class VerifyResult:
@@ -590,6 +600,61 @@ def notify(cfg: Config, state: State, command: str, result) -> list[str]:
     return warnings
 
 
+def _trusted_file(cfg: Config, sha: str, path: str) -> str:
+    """`path` at `sha` straight from the remote: root never runs code from the app user's checkout."""
+    if Path(cfg.remote_url).is_absolute():
+        r = _run(['git', '-C', cfg.remote_url, 'show', f'{sha}:{path}'], 30, f'read {path}')
+        if r.returncode:
+            raise UpdateError(f'read {path} at {sha[:12]}: {r.stderr.strip()[-300:]}')
+        return r.stdout
+    m = re.fullmatch(r'https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?', cfg.remote_url)
+    if not m:
+        raise UpdateError('self-update needs a github.com remote_url')
+    url = f'https://raw.githubusercontent.com/{m[1]}/{m[2]}/{sha}/{path}'
+    try:
+        with urllib.request.urlopen(url, timeout=cfg.fetch_timeout) as resp:
+            return resp.read().decode('utf-8')
+    except (OSError, UnicodeDecodeError) as e:
+        raise UpdateError(f'download {path} at {sha[:12]}: {e}') from e
+
+
+def update_self(cfg: Config, sha: str, config_path: str, system: System) -> tuple[list[str], list[str]]:
+    """After a healthy verify: bring the installed updater and units to `sha`. Returns (installed, warnings)."""
+    targets = [(SELF_FILE, Path(cfg.self_path))] if cfg.self_path else []
+    if cfg.units_dir:
+        targets += [(f'{_STARTER}/systemd/{u}', Path(cfg.units_dir) / u) for u in SELF_UNITS]
+    # The checkout only hints that something changed; what gets installed comes from the remote.
+    changed = [(src, dst) for src, dst in targets if dst.is_file() and (cfg.repo_dir / src).is_file()
+               and (cfg.repo_dir / src).read_text() != dst.read_text()]
+    if not changed:
+        return [], []
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        return [], [f'self-update: not a commit id: {sha!r}']
+    staged = []
+    try:
+        for src, dst in changed:
+            text = _trusted_file(cfg, sha, src)
+            if text == dst.read_text():
+                continue
+            tmp = dst.with_name(dst.name + '.new')
+            tmp.write_text(text)
+            os.chmod(tmp, dst.stat().st_mode & 0o7777)
+            staged.append((tmp, dst))
+            if src == SELF_FILE:
+                r = _run([sys.executable, str(tmp), '--config', str(config_path), 'status'], 60, 'new updater self-test')
+                if r.returncode:
+                    raise UpdateError(f'new updater failed its self-test: {(r.stderr or r.stdout).strip()[-300:]}')
+        for tmp, dst in staged:
+            os.replace(tmp, dst)
+        if any(dst.suffix == '.service' for _, dst in staged):
+            system.daemon_reload()
+    except (UpdateError, OSError) as e:
+        for tmp, _ in staged:
+            tmp.unlink(missing_ok=True)
+        return [], [f'self-update: {e}']
+    return [str(dst) for _, dst in staged], []
+
+
 def _print(fields: dict) -> None:
     for key, value in fields.items():
         if isinstance(value, list):
@@ -611,6 +676,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     notices: list[str] = []
+    installed: list[str] = []
     try:
         cfg = Config.load(args.config)
         state = State(cfg.state_dir)
@@ -621,24 +687,28 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == 'check':
                 result = check(cfg)
             else:
+                system = System()
                 try:
                     if args.command == 'boot':
                         result = boot(cfg, state)
                         state.update(last_boot=result.status)
                     else:
-                        result = verify_and_recover(cfg, state, System())
+                        result = verify_and_recover(cfg, state, system)
                 except UpdateError as e:
                     if args.command == 'boot':
                         state.update(last_boot='error')
                     state.record(args.command, status='error', error=str(e))
                     raise
                 notices = notify(cfg, state, args.command, result)
-                state.record(args.command, **asdict(result), notify_warnings=notices)
+                if args.command == 'verify' and result.status == 'healthy':
+                    installed, warnings = update_self(cfg, result.current, args.config, system)
+                    notices += warnings
+                state.record(args.command, **asdict(result), notify_warnings=notices, self_update=installed)
     except UpdateError as e:
         print(f'error: {e}', file=sys.stderr)
         return EXIT_ERROR
 
-    _print({**asdict(result), 'notify_warning': notices})
+    _print({**asdict(result), 'notify_warning': notices, 'self_update': installed})
     return result.exit_code
 
 

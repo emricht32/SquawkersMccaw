@@ -58,6 +58,7 @@ REPEAT_SNARK = [
 ]
 # A greeting that waits out a whole song is no longer a greeting.
 GREET_MAX_WAIT_S = 10.0
+LIBRARIES = ['libraries/birdpi_comedy_library.json', 'libraries/polly_greetings.json']
 
 
 def snark(text, rng):
@@ -295,6 +296,16 @@ def load_catalog(path=SONGS_PATH):
     return SongCatalog(json.loads(Path(path).read_text()).get('songs', []))
 
 
+def import_libraries(db_path, paths=LIBRARIES):
+    """Bring the joke database in line with the installed release, so updates need no manual import.
+
+    A broken library stops the service on purpose: the updater sees that and rolls back.
+    """
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(chirp_engine.connect(db_path)) as db:
+        return {path: chirp_engine.import_file(db, path) for path in paths}
+
+
 def main():
     p = argparse.ArgumentParser(description='BirdPi voice triggers (Polly roasts, José songs)')
     p.add_argument('--config', default=str(birdpi_bridge.default_config_path()))
@@ -305,6 +316,7 @@ def main():
 
     cfg = birdpi_bridge.load_config(args.config)
     os.chdir(BASE_DIR)  # bridge paths (data/, voices/) are relative to the starter dir
+    log.info('Libraries imported: %s', import_libraries(cfg.get('voice', {}).get('db', 'data/chirps.sqlite')))
     service = VoiceService(cfg, load_catalog(args.songs))
     # Claim Polly's pins for good and drive them off, instead of leaving them floating until the first roast.
     service.light.open()

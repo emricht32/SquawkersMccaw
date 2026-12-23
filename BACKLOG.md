@@ -81,7 +81,7 @@ New ideas go to **Inbox**, never into the active task.
 
 **Design decisions**
 - Pull, not push: the Pi polls GitHub (repo is public → anonymous HTTPS, no credentials to pull). Pushing to `deploy/polly` *is* the manual trigger, so normal commits on working branches never deploy.
-- The updater lives outside the git checkout (`/usr/local/sbin`) so a bad commit can't break it. Changes to the updater itself are reported, not self-applied.
+- The updater lives outside the git checkout (`/usr/local/sbin`) so a bad commit can't break it. Since 2026-12-22 it replaces itself (and its units) after a healthy verify, with the file from GitHub at the verified SHA, after a self-test.
 - Plan A runs as two units: `birdpi-update.service` (oneshot; after `network-online`, `Before=birdpi-tts birdpi-voice`; ordering only, so a failed update never stops the app, but an offline boot can still wait for `network-online` before the 30 s fetch timeout starts) and `birdpi-update-verify.service` (`Type=exec`, after the app services; health check + rollback). `flock` guards both. git runs as the app user.
 - Milestone A updates **code only**. Python deps, the comedy library, and music are reported as "needs manual setup" (re-run `pi5_setup.sh`) because checking out an old commit can't undo them (audit).
 - Updating before the app starts means no mid-performance restarts in Plan A. Plan B must ask LMS (9090) whether `birdpi-polly` / the song player is playing and defer if so.
@@ -103,7 +103,8 @@ New ideas go to **Inbox**, never into the active task.
 - Health check can't tell that Polly is silent (wrong/missing speaker passed as healthy on 2026-12-03). Possible check: `aplay` on the configured device opens it OK (no sound needed).
 - Vision and the updater: `birdpi-vision` isn't in the updater's health check or rollback restart list (only `birdpi-tts`/`birdpi-voice`), so a broken vision change isn't caught or rolled back by itself. Add it once vision is proven on the Pi.
 - Vision: the AI camera's on-sensor person detection (IMX500) isn't used yet; faces are found on the CPU at 3 fps. Use the IMX500 to wake face matching only when a person is in view, if CPU/heat matters.
-- Vision: greet known people on arrival — code done 2026-12-21 (Mac-tested, 231 starter tests). **Awaiting Pi:** `chirp_engine.py import libraries/polly_greetings.json`, restart `birdpi-voice`, walk in front of the camera.
+- Vision: greet known people on arrival — on Polly 2026-12-22 (c67bec0). First try was silent (lines imported after the service started); fixed by automatic library import. **Awaiting Pi:** retest after the next update.
+- No-SSH updates (2026-12-22): libraries imported by the voice service at start; updater self-installs script + units from GitHub after a healthy verify. Still manual: deps (`requirements-pi5.txt`), music, setup/install scripts — see the "reversible deps/catalog/music" item below.
 - Pins: since 2026-12-05 `birdpi-voice` owns Polly's beak/body/light pins for good (fixes the light staying on). Side effect: `birdpi_bridge.py say` in another process (update announcements, manual tests) plays audio without beak or light. Fix by sending those lines to the voice service (small local endpoint or queue) instead of opening GPIO themselves.
 - Later: make deps/catalog/music updates reversible (per-release venv, transactional catalog) so they can move back from "manual" to automatic.
 - Pre-deploy check on the Mac: run unit tests before `git push origin HEAD:deploy/polly` (git alias or a tiny script; only if it's actually forgotten).

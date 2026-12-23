@@ -16,9 +16,9 @@ from pathlib import Path
 from unittest import mock
 
 from birdpi_update import (DEFAULT_ANNOUNCE, DEFAULT_MANUAL_PATHS, EXIT_AVAILABLE, EXIT_BLOCKED,
-                           EXIT_ERROR, EXIT_OK, EXIT_ROLLED_BACK, HISTORY_LIMIT, BootResult, Config,
-                           State, System, UpdateError, VerifyReport, announcement, boot, check,
-                           main, verify, verify_and_recover)
+                           EXIT_ERROR, EXIT_OK, EXIT_ROLLED_BACK, HISTORY_LIMIT, SELF_FILE, SELF_UNITS,
+                           BootResult, Config, State, System, UpdateError, VerifyReport, announcement,
+                           boot, check, main, verify, verify_and_recover)
 
 BRANCH = 'deploy/polly'
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -71,6 +71,9 @@ class FakeSystem:
         if self.start_error:
             raise UpdateError(self.start_error)
 
+    def daemon_reload(self):
+        self.calls.append(('daemon-reload',))
+
 
 class RepoFixture(unittest.TestCase):
     """A bare 'GitHub' repo, a dev clone that pushes to it, and a 'Pi' clone."""
@@ -100,7 +103,7 @@ class RepoFixture(unittest.TestCase):
     def write_config(self, **overrides):
         data = {'repo_dir': str(self.pi), 'remote_url': str(self.origin), 'branch': BRANCH,
                 'state_dir': str(self.state.dir), 'announce': None, 'verify_timeout': 10,
-                'settle_seconds': 4}
+                'settle_seconds': 4, 'self_path': None, 'units_dir': None}
         data.update(overrides)
         self.config_path.write_text(json.dumps(data))
         self.cfg = Config.load(self.config_path)
@@ -192,6 +195,13 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertTrue((REPO_ROOT / pattern).exists())
         self.assertTrue((REPO_ROOT / DEFAULT_ANNOUNCE['cwd'] / DEFAULT_ANNOUNCE['command'][1]).is_file())
+        self.assertTrue((REPO_ROOT / SELF_FILE).is_file())
+        for unit in SELF_UNITS:
+            self.assertTrue((STARTER / 'systemd' / unit).is_file(), unit)
+
+    def test_libraries_and_updater_no_longer_need_a_human(self):
+        for path in ('libraries/polly_greetings.json', 'birdpi_update.py', 'systemd/birdpi-update.service'):
+            self.assertFalse(any(path in p for p in DEFAULT_MANUAL_PATHS), path)
 
 
 class CheckTests(RepoFixture):
@@ -734,6 +744,81 @@ class NotifyCliTests(RepoFixture):
         code, out, _ = self.verify_cli()
         self.assertEqual(code, EXIT_OK)
         self.assertIn('notify_warning=announce exited 3', out)
+
+
+class SelfUpdateTests(RepoFixture):
+    """After a healthy verify the updater replaces its own script and units, from the remote only."""
+
+    OK = 'import sys\nsys.exit(0)\n'
+    UNIT = f'{STARTER.name}/systemd/{SELF_UNITS[0]}'
+
+    def setUp(self):
+        super().setUp()
+        self.installed = self.root / 'sbin' / 'birdpi-update'
+        self.units = self.root / 'units'
+        self.installed.parent.mkdir()
+        self.units.mkdir()
+        self.installed.write_text('old updater\n')
+        self.installed.chmod(0o755)
+        for unit in SELF_UNITS:
+            (self.units / unit).write_text('old unit\n')
+        self.write_config(self_path=str(self.installed), units_dir=str(self.units))
+
+    def release(self, updater, unit='[Unit]\nnew\n'):
+        return self.push({SELF_FILE: updater, f'src/{self.UNIT}': unit})
+
+    def verify_cli(self, fake=None):
+        self.fake = fake or FakeSystem()
+        with mock.patch('birdpi_update.System', return_value=self.fake):
+            return self.run_cli('verify')
+
+    def test_installs_updater_and_units_from_the_verified_commit(self):
+        self.release(self.OK)
+        self.run_cli('boot')
+        code, out, _ = self.verify_cli()
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(self.installed.read_text(), self.OK)
+        self.assertEqual(stat.S_IMODE(self.installed.stat().st_mode), 0o755)
+        self.assertEqual((self.units / SELF_UNITS[0]).read_text(), '[Unit]\nnew\n')
+        self.assertEqual((self.units / SELF_UNITS[1]).read_text(), 'old unit\n')
+        self.assertIn(('daemon-reload',), self.fake.calls)
+        self.assertIn(f'self_update={self.installed}', out)
+        self.assertEqual(self.state.load()['history'][-1]['self_update'], [str(self.installed),
+                                                                           str(self.units / SELF_UNITS[0])])
+
+    def test_broken_updater_is_not_installed(self):
+        self.release('raise SystemExit(1)\n')
+        self.run_cli('boot')
+        code, out, _ = self.verify_cli()
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(self.installed.read_text(), 'old updater\n')
+        self.assertEqual((self.units / SELF_UNITS[0]).read_text(), 'old unit\n')
+        self.assertIn('self-test', out)
+        self.assertEqual(sorted(p.name for p in self.installed.parent.iterdir()), ['birdpi-update'])
+        self.assertNotIn(('daemon-reload',), self.fake.calls)
+
+    def test_checkout_edits_never_reach_root(self):
+        self.release(self.OK)
+        self.run_cli('boot')
+        self.verify_cli()
+        (self.pi / SELF_FILE).write_text('import os\nos.system("evil")\n')
+        _, out, _ = self.verify_cli()
+        self.assertEqual(self.installed.read_text(), self.OK)
+        self.assertNotIn('self_update=', out)
+
+    def test_unhealthy_release_never_installs_itself(self):
+        self.release(self.OK)
+        self.run_cli('boot')
+        code, _, _ = self.verify_cli(FakeSystem(states=lambda n, t: ('failed', 0)))
+        self.assertNotEqual(code, EXIT_OK)
+        self.assertEqual(self.installed.read_text(), 'old updater\n')
+
+    def test_only_installed_files_are_replaced(self):
+        self.installed.unlink()
+        self.release(self.OK)
+        self.run_cli('boot')
+        self.verify_cli()
+        self.assertFalse(self.installed.exists())
 
 
 class CliTests(RepoFixture):

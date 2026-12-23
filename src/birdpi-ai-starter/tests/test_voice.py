@@ -396,6 +396,25 @@ class GreetingTest(unittest.TestCase):
         self.assertEqual(self.greeted, [])
 
 
+class LibraryImportTest(unittest.TestCase):
+    def test_service_start_imports_libraries_and_keeps_history(self):
+        import tempfile
+        import chirp_engine
+        from voice_service import LIBRARIES, import_libraries
+        starter = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / 'data' / 'chirps.sqlite')
+            paths = [str(starter / p) for p in LIBRARIES]
+            counts = import_libraries(db_path, paths)
+            self.assertEqual(counts[paths[1]], 20)
+            db = chirp_engine.connect(db_path)
+            ch = chirp_engine.select(db, 'polly', {'adult_mode', 'arrival'}, ['jon'], 's', types={'greeting'})
+            chirp_engine.record(db, ch, 's', ['jon'])
+            import_libraries(db_path, paths)
+            self.assertIsNotNone(chirp_engine.last_heard(db, 'jon'))
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chirps').fetchone()[0], sum(counts.values()))
+
+
 VOICE = {'spk': [1.0, 0.0], 'spk_frames': 150}
 
 
