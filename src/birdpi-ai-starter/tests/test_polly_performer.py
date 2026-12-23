@@ -65,6 +65,33 @@ def make(log, clock, player, beak=True, **kw):
 
 
 class AplayPerformerTest(unittest.TestCase):
+    def test_camera_is_off_exactly_while_she_performs(self):
+        log, clock = [], FakeClock()
+
+        class Camera:
+            def pause(self, seconds):
+                log.append(('camera', 'pause', seconds))
+
+            def resume(self):
+                log.append(('camera', 'resume'))
+        make(log, clock, FakePlayer(clock, 1.0), camera=Camera()).perform(b'RIFF', [[0.1, 0.2]], 1.0)
+        self.assertEqual(log[0], ('camera', 'pause', 5.0))
+        self.assertEqual(log[-1], ('camera', 'resume'))
+        self.assertIn(('beak', 'on'), log[1:-1])
+
+    def test_camera_comes_back_even_if_playback_fails(self):
+        log, clock = [], FakeClock()
+
+        class Camera:
+            def pause(self, seconds):
+                log.append('pause')
+
+            def resume(self):
+                log.append('resume')
+        with self.assertRaises(RuntimeError):
+            make(log, clock, FakePlayer(clock, 1.0, raise_at=0.2), camera=Camera()).perform(b'RIFF', [], 1.0)
+        self.assertEqual(log[-1], 'resume')
+
     def test_beak_follows_ranges_and_ends_closed(self):
         log, clock = [], FakeClock()
         result = make(log, clock, FakePlayer(clock, 1.0)).perform(b'RIFF', [[0.1, 0.2], [0.5, 0.6]], 1.0)

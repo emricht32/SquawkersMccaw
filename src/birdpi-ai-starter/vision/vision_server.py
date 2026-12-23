@@ -2,6 +2,8 @@
 
 Local only (127.0.0.1). GET /api/vision/people is what the voice service asks before a roast.
 POST /api/vision/enroll takes photos of someone with the camera and rebuilds the gallery.
+POST /api/vision/pause {"seconds": N} stops the camera while Polly talks (power); it
+resumes on POST /api/vision/resume or by itself after N seconds.
 The page at / is a live preview for checking recognition (open it through an SSH tunnel).
 """
 import json
@@ -18,6 +20,7 @@ log = logging.getLogger('birdpi.vision')
 HOLD_S = 8.0  # a person still counts as present this long after their face was last seen
 MAX_PHOTOS = 20
 MAX_BODY = 4096
+MAX_PAUSE_S = 120.0
 
 HTML = '''<!doctype html><html lang="en"><meta charset="utf-8"><title>BirdPi Vision Preview</title>
 <style>body{background:#101820;color:#f1f5f9;font:16px system-ui;margin:3vw}img{max-width:100%;border-radius:12px}pre{white-space:pre-wrap;background:#1d2935;padding:1em;border-radius:12px} .hint{color:#9fb1c3}</style>
@@ -48,6 +51,12 @@ class Presence:
         closest = self.closest[1] if self.closest and now - self.closest[0] <= self.hold_s else None
         return {'people': people, 'closest': closest}
 
+    def shift(self, seconds):
+        """Move every sighting later, so time with the camera paused doesn't age anyone out."""
+        self.seen = {pid: (name, at + seconds) for pid, (name, at) in self.seen.items()}
+        if self.closest:
+            self.closest = (self.closest[0] + seconds, self.closest[1])
+
 
 class Vision:
     def __init__(self, engine, gallery_path, friends_dir, clock=time.monotonic, sleep=time.sleep):
@@ -59,6 +68,7 @@ class Vision:
         self.state_lock = threading.Lock()
         self.faces, self.error = [], None
         self.gallery, self.gallery_mtime = {}, None
+        self.paused_at, self.paused_until = None, 0.0
 
     def reload_gallery(self):
         mtime = self.gallery_path.stat().st_mtime_ns if self.gallery_path.is_file() else None
@@ -82,9 +92,41 @@ class Vision:
 
     def people(self):
         with self.state_lock:
-            result = self.presence.snapshot(self.clock())
-            result.update(faces_in_view=len(self.faces), error=self.error)
+            now = self._expire_pause()
+            result = self.presence.snapshot(self.paused_at if self.paused_at is not None else now)
+            result.update(faces_in_view=len(self.faces), error=self.error, paused=self.paused_at is not None)
         return result
+
+    def pause(self, seconds):
+        """Stop looking for `seconds` at most; a voice service that dies mid-line can't leave the camera off."""
+        if not 0 < seconds <= MAX_PAUSE_S:
+            raise ValueError(f'seconds must be 0-{MAX_PAUSE_S:g}')
+        with self.state_lock:
+            now = self.clock()
+            if self.paused_at is None:
+                self.paused_at = now
+            self.paused_until = max(self.paused_until, now + seconds)
+
+    def resume(self):
+        with self.state_lock:
+            self._resume(self.clock())
+
+    def is_paused(self):
+        with self.state_lock:
+            self._expire_pause()
+            return self.paused_at is not None
+
+    def _expire_pause(self):
+        now = self.clock()
+        if self.paused_at is not None and now >= self.paused_until:
+            self._resume(now)
+        return now
+
+    def _resume(self, now):
+        if self.paused_at is not None:
+            self.presence.shift(now - self.paused_at)
+            self.paused_at, self.paused_until = None, 0.0
+            self.faces = []
 
     def enroll(self, capture, person_id, display_name=None, photos=5):
         """Save camera photos with exactly one face to friends/<person_id>/, then rebuild the gallery."""
@@ -124,7 +166,7 @@ def startup_wait(start_after_s, uptime_path='/proc/uptime'):
     return max(0.0, start_after_s - uptime)
 
 
-def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2, start_after_s=90):
+def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2, start_after_s=30):
     from picamera2 import Picamera2
     import cv2
     if fps <= 0 or fps > 10:
@@ -132,9 +174,21 @@ def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2,
     camera = Picamera2()
     camera.configure(camera.create_preview_configuration(main={'size': (960, 540), 'format': 'RGB888'}))
     camera.start()
+    running = {'camera': True}
     vision = Vision(engine, gallery_path, friends_dir)
     preview = {'jpeg': b'', 'wanted_until': 0.0}
     stop = threading.Event()
+    wake = threading.Event()  # a pause should turn the camera off now, not after the frame wait
+
+    def set_camera(on):
+        if running['camera'] != on:
+            with vision.camera_lock:
+                if on:
+                    camera.start()
+                else:
+                    camera.stop()
+                running['camera'] = on
+            log.info('Camera %s', 'on' if on else 'off while Polly talks')
 
     def loop():
         # Boot is the power peak (speech models, health check); a weak supply can't take face matching too.
@@ -145,6 +199,12 @@ def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2,
         while not stop.is_set():
             started = time.monotonic()
             try:
+                if vision.is_paused():
+                    set_camera(False)
+                    wake.wait(0.1)
+                    wake.clear()
+                    continue
+                set_camera(True)
                 with vision.camera_lock:
                     # Picamera2's RGB888 arrays are BGR-ordered, which is what OpenCV expects.
                     frame = camera.capture_array()
@@ -162,7 +222,8 @@ def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2,
                 log.exception('Vision frame failed')
                 with vision.state_lock:
                     vision.error = str(exc)
-            stop.wait(max(0.02, 1 / fps - (time.monotonic() - started)))
+            wake.wait(max(0.02, 1 / fps - (time.monotonic() - started)))
+            wake.clear()
 
     class Handler(BaseHTTPRequestHandler):
         def send_body(self, code, body, mime='application/json'):
@@ -186,17 +247,30 @@ def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2,
                 self.send_error(404)
 
         def do_POST(self):
-            if urlparse(self.path).path != '/api/vision/enroll':
+            route = urlparse(self.path).path
+            if route not in ('/api/vision/enroll', '/api/vision/pause', '/api/vision/resume'):
                 self.send_error(404)
                 return
             try:
                 length = int(self.headers.get('Content-Length') or 0)
+                if route == '/api/vision/resume':
+                    vision.resume()
+                    wake.set()
+                    self.send_body(200, b'{"paused": false}')
+                    return
                 if not 0 < length <= MAX_BODY:
                     raise ValueError('JSON body required (max 4 KB)')
                 request = json.loads(self.rfile.read(length))
                 if not isinstance(request, dict):
                     raise ValueError('JSON object required')
+                if route == '/api/vision/pause':
+                    vision.pause(float(request.get('seconds', 0)))
+                    wake.set()
+                    self.send_body(200, b'{"paused": true}')
+                    return
                 with vision.camera_lock:
+                    if not running['camera']:
+                        raise ValueError('camera is off while Polly talks; try again in a moment')
                     result = vision.enroll(camera.capture_array, str(request.get('person_id', '')),
                                            request.get('display_name'), int(request.get('photos', 5)))
             except (ValueError, TypeError) as exc:
@@ -219,5 +293,7 @@ def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2,
         ThreadingHTTPServer((host, port), Handler).serve_forever()
     finally:
         stop.set()
+        wake.set()
         thread.join(timeout=2)
-        camera.stop()
+        if running['camera']:
+            camera.stop()

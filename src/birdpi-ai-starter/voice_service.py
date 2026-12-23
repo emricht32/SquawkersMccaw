@@ -14,7 +14,8 @@ view; without voiceprints, the closest recognized face. Songs are started on the
 song player, so bird_daemon animates them as usual. Use --console to type transcripts.
 
 With vision and adult mode on, Polly also greets a recognized person by name when they
-come into view, unless she chirped at them in the last vision.greet_cooldown_min minutes.
+come into view, unless she chirped at them in the last vision.greet_cooldown_min minutes
+since this service started (kept in memory: a restart or power cycle forgets it).
 """
 import argparse
 import contextlib
@@ -98,8 +99,7 @@ def vision_people(url, timeout=1.0):
 
 class VoiceService:
     def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
-                 vision_fn=None, voiceprints=None, light=None, say_fn=None, rng=None, greet_fn=None,
-                 heard_ago_fn=None):
+                 vision_fn=None, voiceprints=None, light=None, say_fn=None, rng=None, greet_fn=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
@@ -108,7 +108,6 @@ class VoiceService:
         self.song_fn = song_fn or self._default_song
         self.say_fn = say_fn or self._default_say
         self.greet_fn = greet_fn or self._default_greet
-        self.heard_ago_fn = heard_ago_fn or self._heard_ago
         vision = cfg.get('vision', {})
         if vision_fn is None:
             url = vision.get('url', 'http://127.0.0.1:8090')
@@ -126,6 +125,7 @@ class VoiceService:
         self.repeat_snark_chance = float(self.voice.get('repeat_snark_chance', 0.3))
         self.rng = rng or random.Random()
         self.greet_cooldown_s = float(vision.get('greet_cooldown_min', 30)) * 60
+        self.chirped_at = {}  # person_id -> clock() of Polly's last line they heard
         self._in_view = set()
         self._arrivals = []  # recognized people who came into view and haven't been greeted yet
         self.last_said = None  # (text, when): what "what was that?" repeats
@@ -197,6 +197,8 @@ class VoiceService:
             result = self.roast_fn(tags, listeners, address)
             log.info('Roast result: played=%s reason=%s listeners=%s addressed=%s',
                      result.get('played'), result.get('reason'), listeners, address)
+            if result.get('played'):
+                self._chirped(listeners)
             return result
         if not self._perform('roast', work):
             return {'ignored': 'polly_busy', 'kind': 'roast'}
@@ -247,8 +249,8 @@ class VoiceService:
         if not self._arrivals:
             return None
         person = self._arrivals[0]
-        ago = self.heard_ago_fn(person)
-        if ago is not None and ago < self.greet_cooldown_s:
+        last = self.chirped_at.get(person)
+        if last is not None and self.clock() - last < self.greet_cooldown_s:
             self._arrivals.pop(0)
             return {'ignored': 'chirped_recently', 'person': person}
         name = people[person] or person
@@ -256,16 +258,17 @@ class VoiceService:
         def work():
             result = self.greet_fn(person, name)
             log.info('Greeting %s: played=%s reason=%s', person, result.get('played'), result.get('reason'))
+            if result.get('played'):
+                self._chirped([person])
             return result
         if not self._perform('greet', work):
             return {'ignored': 'polly_busy', 'person': person}
         self._arrivals.pop(0)
         return {'greet': person}
 
-    def _heard_ago(self, person_id):
-        with contextlib.closing(chirp_engine.connect(self.voice.get('db', 'data/chirps.sqlite'))) as db:
-            last = chirp_engine.last_heard(db, person_id)
-        return None if last is None else time.time() - last
+    def _chirped(self, people):
+        for person in people:
+            self.chirped_at[person] = self.clock()
 
     def _default_greet(self, person_id, name):
         session = f"greet-{time.strftime('%Y%m%d')}-{person_id}"

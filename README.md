@@ -225,7 +225,7 @@ sudo reboot
 Polly needs the official Raspberry Pi 27 W USB-C supply (5.1 V / 5 A) and a short, thick cable. On a weaker supply the Pi browns out and restarts, usually in the first minute (speech models loading, the startup health check, talking) — that was the Dec 22 reboot loop.
 - **She tells you:** after each start, if the supply sagged (`vcgencmd get_throttled`), she adds "My power supply is too weak. Some things may not work." `birdpi-update status` shows `"undervoltage": true`.
 - **Motors and light:** power them from their own supply through the driver board (grounds joined), not from the Pi's 5 V pin. A USB speaker that gets loud is better on a powered hub.
-- **Less peak load:** the camera waits until 90 s after boot before matching faces and runs at 2 fps (`vision_cli.py live --start-after 90 --fps 2`). Optionally cap the CPU in `/boot/firmware/config.txt` with `arm_freq=2000` (from 2400) and reboot.
+- **Less peak load:** the camera is switched off while Polly talks or moves (roasts, greetings, announcements) and back on when she's done; people in view stay "present" meanwhile. It also waits until 30 s after boot before matching faces and runs at 2 fps (`vision_cli.py live --start-after 30 --fps 2`). Optionally cap the CPU in `/boot/firmware/config.txt` with `arm_freq=2000` (from 2400) and reboot.
 - **Check:** `vcgencmd pmic_read_adc EXT5V_V` should stay at about 5 V or more, also while she talks; `vcgencmd get_throttled` should be `0x0`.
 
 ### Mic and speaker
@@ -286,7 +286,7 @@ The camera sees who is there; the voice tells who asked.
 Short commands like "roast me" give weaker voiceprints than longer ones like "Hey Polly, give me your worst".
 
 ### Polly greets people who walk in
-With `--vision` and adult mode, when a recognized person comes into view Polly greets them by name ("Jon, look who finally showed up."), unless she chirped at them (greeting or roast) in the last 30 minutes. One greeting at a time; if a song is playing she waits at most 10 s, then skips it. Lines are in `libraries/polly_greetings.json`. Settings in `vision`: `greet` (`false` turns it off), `greet_cooldown_min` (30), `greet_poll_s` (2).
+With `--vision` and adult mode, when a recognized person comes into view Polly greets them by name ("Jon, look who finally showed up."), unless she chirped at them (greeting or roast) in the last 30 minutes. That memory is cleared on every restart, so unplugging and replugging Polly lets you test a greeting again right away (about 30 s after boot). She never runs out of greetings: new lines first, then repeats. One greeting at a time; if a song is playing she waits at most 10 s, then skips it. Lines are in `libraries/polly_greetings.json`. Settings in `vision`: `greet` (`false` turns it off), `greet_cooldown_min` (30), `greet_poll_s` (2).
 
 ### Adding faces
 Everything stays on the Pi; photos, voiceprints and the gallery are git-ignored. Each person has a folder `friends/<id>/` (letters, numbers, `_`, `-`).

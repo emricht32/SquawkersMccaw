@@ -336,13 +336,15 @@ class GreetingTest(unittest.TestCase):
     def make(self, adult=True, heard_ago=None):
         self.view = {}
         self.greeted = []
-        self.heard_ago = dict(heard_ago or {})
+        self.clock = FakeClock()
         cfg = {'bird_count': 1, 'voice': {'adult_mode': adult}, 'vision': {'greet_cooldown_min': 30}}
-        return VoiceService(cfg, catalog(), spawn=lambda fn: fn(), clock=FakeClock(),
-                            vision_fn=lambda: (dict(self.view), None),
-                            greet_fn=lambda pid, name: self.greeted.append(name) or {'played': True,
-                                                                                    'spoken': f'{name}, hi.'},
-                            heard_ago_fn=self.heard_ago.get)
+        svc = VoiceService(cfg, catalog(), spawn=lambda fn: fn(), clock=self.clock,
+                           vision_fn=lambda: (dict(self.view), None),
+                           greet_fn=lambda pid, name: self.greeted.append(name) or {'played': True,
+                                                                                   'spoken': f'{name}, hi.'},
+                           roast_fn=lambda tags, listeners, address: {'played': True})
+        svc.chirped_at = {pid: self.clock() - ago for pid, ago in (heard_ago or {}).items()}
+        return svc
 
     def test_greets_by_name_once_per_arrival(self):
         svc = self.make()
@@ -358,6 +360,7 @@ class GreetingTest(unittest.TestCase):
         svc.greet_arrivals()
         self.view = {}
         svc.greet_arrivals()
+        self.clock.t += 31 * 60
         self.view = {'jon': 'Jon'}
         svc.greet_arrivals()
         self.assertEqual(self.greeted, ['Jon', 'Jon'])
@@ -394,6 +397,29 @@ class GreetingTest(unittest.TestCase):
         self.view = {'jon': 'Jon'}
         self.assertIsNone(svc.greet_arrivals())
         self.assertEqual(self.greeted, [])
+
+    def test_roasted_people_are_not_greeted_right_after(self):
+        svc = self.make()
+        svc.vision_fn = lambda: ({'jon': 'Jon'}, 'jon')
+        svc.handle('hey polly roast me')
+        svc.vision_fn = lambda: (dict(self.view), None)
+        self.view = {'sam': 'Sam'}
+        svc.greet_arrivals()
+        self.view = {'jon': 'Jon'}
+        self.assertEqual(svc.greet_arrivals(), {'ignored': 'chirped_recently', 'person': 'jon'})
+        self.clock.t += 31 * 60
+        self.view = {}
+        svc.greet_arrivals()
+        self.view = {'jon': 'Jon'}
+        self.assertEqual(svc.greet_arrivals(), {'greet': 'jon'})
+
+    def test_restart_forgets_who_was_greeted(self):
+        svc = self.make()
+        self.view = {'jon': 'Jon'}
+        svc.greet_arrivals()
+        restarted = self.make()
+        self.view = {'jon': 'Jon'}
+        self.assertEqual(restarted.greet_arrivals(), {'greet': 'jon'})
 
 
 class LibraryImportTest(unittest.TestCase):

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from birdpi_roles import route, validate_comedy, RoutingError
 from lms_gate import build_gate, make_client, GateUnavailable
-from polly_performer import PollyPerformer, AplaySink, LmsSink, Light
+from polly_performer import PollyPerformer, AplaySink, LmsSink, Light, CameraPause
 import chirp_engine
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -73,6 +73,11 @@ def build_light(cfg):
     return Light(load_pins(cfg),active_high=cfg.get('light',{}).get('active_high',True) is not False)
 
 
+def build_camera(cfg):
+    vision=cfg.get('vision',{})
+    return CameraPause(vision.get('url','http://127.0.0.1:8090')) if vision.get('enabled') is True else None
+
+
 def build_performer(cfg, sink, light=None):
     beak=cfg.get('beak',{})
     pins=load_pins(cfg)
@@ -82,7 +87,8 @@ def build_performer(cfg, sink, light=None):
                           pulse_interval_s=float(beak.get('pulse_interval_s',0.3)),
                           min_gap_s=float(beak.get('min_gap_s',0.15)),
                           light=light if light is not None else build_light(cfg),
-                          move_while_talking=cfg.get('body',{}).get('move_while_talking',True) is not False)
+                          move_while_talking=cfg.get('body',{}).get('move_while_talking',True) is not False,
+                          camera=build_camera(cfg))
 
 
 @contextlib.contextmanager
@@ -137,9 +143,9 @@ def greet(count, db_path, person_id, name, session, tts_url, gate, performer, ma
     target=route(count,'polly','comedy')
     db=chirp_engine.connect(db_path)
     tags={'adult_mode','arrival'}
-    # Regulars run out of new greetings; one they haven't heard today beats silence.
+    # A line this person hasn't heard first; then any line, because a repeat beats silence.
     ch=(chirp_engine.select(db,'polly',tags,[person_id],session,types={'greeting'})
-        or chirp_engine.select(db,'polly',tags,[],session,cooldown_hours=0,types={'greeting'}))
+        or chirp_engine.select(db,'polly',tags,[],None,cooldown_hours=0,types={'greeting'}))
     if ch is None:
         return {'selected':None,'route':vars(target),'recorded':False,'played':False,'reason':'no_greeting'}
     validate_comedy(ch,count)

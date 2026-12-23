@@ -6,6 +6,7 @@ body is moving, and the light is on while she talks, moves, or has just heard a
 command. Pins are claimed once per process and always left driven off: a released
 Pi 5 pin floats, which can leave a light or motor on.
 """
+import json
 import logging
 import os
 import secrets
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger('birdpi.performer')
@@ -76,6 +78,31 @@ def _close(device):
             close = getattr(device, 'close', None)
             if close:
                 close()
+
+
+class CameraPause:
+    """Turns the vision service's camera off while Polly talks, to save power. Best effort."""
+
+    MAX_S = 120.0
+
+    def __init__(self, url, timeout=0.5):
+        self.url = url.rstrip('/')
+        self.timeout = timeout
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def _post(self, path, body=b'{}'):
+        request = urllib.request.Request(self.url + path, body, {'Content-Type': 'application/json'})
+        try:
+            with self.opener.open(request, timeout=self.timeout):
+                pass
+        except OSError as exc:
+            log.debug('Camera %s failed: %s', path, exc)
+
+    def pause(self, seconds):
+        self._post('/api/vision/pause', json.dumps({'seconds': min(max(seconds, 1.0), self.MAX_S)}).encode())
+
+    def resume(self):
+        self._post('/api/vision/resume')
 
 
 class Light:
@@ -274,7 +301,7 @@ class LmsSink:
 class PollyPerformer:
     def __init__(self, pins, sink, audio_latency_s=0.0, pulse_s=0.05, pulse_interval_s=0.3, min_gap_s=0.15,
                  tick_s=0.01, timeout_margin_s=2.0, body_factory=default_body_factory,
-                 clock=time.monotonic, sleep=time.sleep, light=None, move_while_talking=True):
+                 clock=time.monotonic, sleep=time.sleep, light=None, move_while_talking=True, camera=None):
         self.pins = pins or {}
         self.sink = sink
         self.audio_latency_s = audio_latency_s
@@ -289,6 +316,7 @@ class PollyPerformer:
         self.sleep = sleep
         self.light = light if light is not None else Light(self.pins)
         self.move_while_talking = move_while_talking
+        self.camera = camera
 
     def perform(self, wav, ranges, duration, abort=None):
         """Return {'played': bool, 'beak': 'gpio'|'unavailable', ...}; never leaves the beak on."""
@@ -297,7 +325,10 @@ class PollyPerformer:
         result = {'played': False, 'beak': 'gpio' if beak else 'unavailable',
                   'aborted': False, 'audio': self.sink.name}
         fd, wav_path = tempfile.mkstemp(prefix='polly-', suffix='.wav')
+        deadline = (duration or 0) + self.timeout_margin_s + self.sink.start_timeout_s
         try:
+            if self.camera:
+                self.camera.pause(deadline + 2)
             with os.fdopen(fd, 'wb') as f:
                 f.write(wav)
             self.light.hold('talking')
@@ -307,7 +338,6 @@ class PollyPerformer:
                     body.body.on()
             self.sink.start(wav_path, duration)
             start = self.clock()
-            deadline = (duration or 0) + self.timeout_margin_s + self.sink.start_timeout_s
             pulsing = False
             pulsed_at = float('-inf')
             pulsed_range = None
@@ -355,3 +385,5 @@ class PollyPerformer:
             except Exception:
                 log.exception('Failed to close %s audio sink', self.sink.name)
             os.unlink(wav_path)
+            if self.camera:
+                self.camera.resume()

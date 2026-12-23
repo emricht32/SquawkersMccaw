@@ -136,6 +136,32 @@ class VisionTest(unittest.TestCase):
                 self.vision.enroll(lambda: 'photo', *args)
         self.assertFalse((self.friends / 'sam').exists())
 
+    def test_pause_keeps_people_present_until_resume(self):
+        self.vision.process([('jon', 30)])
+        self.vision.pause(30)
+        self.clock.t += 20
+        people = self.vision.people()
+        self.assertTrue(people['paused'])
+        self.assertEqual([p['person_id'] for p in people['people']], ['jon'])
+        self.vision.resume()
+        self.assertFalse(self.vision.is_paused())
+        self.clock.t += 5
+        self.assertEqual([p['person_id'] for p in self.vision.people()['people']], ['jon'])
+        self.clock.t += 5
+        self.assertEqual(self.vision.people()['people'], [])
+
+    def test_pause_ends_by_itself(self):
+        self.vision.pause(10)
+        self.assertTrue(self.vision.is_paused())
+        self.clock.t += 10
+        self.assertFalse(self.vision.is_paused())
+
+    def test_pause_length_is_limited(self):
+        for seconds in (0, -1, 121):
+            with self.assertRaises(ValueError, msg=seconds):
+                self.vision.pause(seconds)
+        self.assertFalse(self.vision.is_paused())
+
 
 class StartupWaitTest(unittest.TestCase):
     def uptime(self, text):

@@ -129,10 +129,10 @@ class BridgeRoastTest(unittest.TestCase):
         db = chirp_engine.connect(self.db)
         self.assertIsNotNone(chirp_engine.last_heard(db, 'jon'))
 
-    def test_regular_gets_an_old_greeting_but_not_twice_a_day(self):
-        self.assertTrue(self.run_greet(session='day1')['played'])
-        self.assertTrue(self.run_greet(session='day2')['played'])
-        self.assertEqual(self.run_greet(session='day2')['reason'], 'no_greeting')
+    def test_greetings_never_run_out(self):
+        for _ in range(5):
+            self.assertTrue(self.run_greet(session='day1')['played'])
+        self.assertEqual(self.plays(), 5)
 
     def test_greet_waits_for_songs_and_does_not_record(self):
         result = self.run_greet(gate=Gate(allow=False))

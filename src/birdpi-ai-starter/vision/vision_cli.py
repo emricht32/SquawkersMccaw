@@ -47,7 +47,7 @@ def main():
     l.add_argument('--host', default='127.0.0.1')
     l.add_argument('--port', type=int, default=8090)
     l.add_argument('--fps', type=float, default=2)
-    l.add_argument('--start-after', type=float, default=90, help='Seconds after boot before face matching starts')
+    l.add_argument('--start-after', type=float, default=30, help='Seconds after boot before face matching starts')
     args = p.parse_args()
     if args.command == 'add':
         print(json.dumps(add_person(args.url, args.person_id, args.name, args.photos), indent=2))

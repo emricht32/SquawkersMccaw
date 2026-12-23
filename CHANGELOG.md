@@ -5,7 +5,11 @@ All notable changes to this project are documented here. Follow semantic version
 ## Unreleased
 ### Added
 - **Polly warns about a weak power supply.** After each start the updater reads `vcgencmd get_throttled`; if the supply sagged since boot she adds "My power supply is too weak. Some things may not work." and `birdpi-update status` records `undervoltage`.
-- **Less power at boot:** the camera service starts matching faces 90 s after boot (`--start-after`) and runs at 2 fps instead of 3 (`--fps`).
+- **Less power at boot:** the camera service starts matching faces 30 s after boot (`--start-after`) and runs at 2 fps instead of 3 (`--fps`).
+- **Camera off while Polly talks or moves.** Every performance (roast, greeting, announcement) pauses the camera through `POST /api/vision/pause` and resumes it afterwards; the pause ends by itself if the voice service dies. People in view stay present during the pause, so nobody is greeted again just because the camera was off.
+
+### Changed
+- **Greeting cooldown is kept in memory, not in the database.** A restart or power cycle forgets who was greeted, so greetings can be tested by replugging. Greetings never run out (any line once the new ones are used up).
 - **Updates need no SSH for code, jokes or the updater itself.** The voice service imports `libraries/birdpi_comedy_library.json` and `libraries/polly_greetings.json` on every start (0.02 s; play history kept; a broken library stops the service so the updater rolls back). After a healthy verify, `birdpi-update` replaces its own script and its two systemd units with the versions from the verified commit, downloaded from GitHub (raw, pinned to the SHA). The checkout is only used to notice a change, so the app user can't get code run as root. A new updater must pass a self-test (`status`) before it is installed. The libraries, `birdpi_update.py` and `systemd/` are no longer "needs a human" paths.
 - **Face recognition with the AI camera.** `pi5_setup.sh --vision` installs it and adds the `birdpi-vision` service (camera + `127.0.0.1:8090`). On "roast me", the voice service asks who is there: recognized people become the roast's listeners (no repeat jokes per person) and the closest recognized face is roasted by name. Vision being down never blocks a roast.
 - `vision_cli.py add <id> --name <Name>` photographs someone with Polly's camera through the running service; `vision_cli.py enroll` rebuilds from photos copied into `friends/<id>/`. Group photos are used too: only the face matching the person's single-face photos is learned.
