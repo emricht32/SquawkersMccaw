@@ -793,7 +793,8 @@ class NotifyCliTests(RepoFixture):
 class SelfUpdateTests(RepoFixture):
     """After a healthy verify the updater replaces its own script and units, from the remote only."""
 
-    OK = 'import sys\nsys.exit(0)\n'
+    OK = 'import json\nprint(json.dumps({}))\n'
+    NEW_UNIT = '[Unit]\nnew\n[Service]\nExecStart=/bin/true\n'
     UNIT = f'{STARTER.name}/systemd/{SELF_UNITS[0]}'
 
     def setUp(self):
@@ -808,7 +809,7 @@ class SelfUpdateTests(RepoFixture):
             (self.units / unit).write_text('old unit\n')
         self.write_config(self_path=str(self.installed), units_dir=str(self.units))
 
-    def release(self, updater, unit='[Unit]\nnew\n'):
+    def release(self, updater, unit=NEW_UNIT):
         return self.push({SELF_FILE: updater, f'src/{self.UNIT}': unit})
 
     def verify_cli(self, fake=None):
@@ -823,7 +824,7 @@ class SelfUpdateTests(RepoFixture):
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(self.installed.read_text(), self.OK)
         self.assertEqual(stat.S_IMODE(self.installed.stat().st_mode), 0o755)
-        self.assertEqual((self.units / SELF_UNITS[0]).read_text(), '[Unit]\nnew\n')
+        self.assertEqual((self.units / SELF_UNITS[0]).read_text(), self.NEW_UNIT)
         self.assertEqual((self.units / SELF_UNITS[1]).read_text(), 'old unit\n')
         self.assertIn(('daemon-reload',), self.fake.calls)
         self.assertIn(f'self_update={self.installed}', out)
@@ -863,6 +864,39 @@ class SelfUpdateTests(RepoFixture):
         self.run_cli('boot')
         self.verify_cli()
         self.assertFalse(self.installed.exists())
+
+    def test_empty_or_silent_updater_is_never_installed(self):
+        for bad in ('', 'import sys\nsys.exit(0)\n'):
+            with self.subTest(bad=bad):
+                self.release(bad)
+                self.run_cli('boot')
+                _, out, _ = self.verify_cli()
+                self.assertEqual(self.installed.read_text(), 'old updater\n')
+                self.assertIn('self-test', out)
+
+    def test_something_that_is_not_a_unit_is_never_installed(self):
+        for bad in ('', '[Unit]\nDescription=no service\n'):
+            with self.subTest(bad=bad):
+                self.release(self.OK, unit=bad)
+                self.run_cli('boot')
+                _, out, _ = self.verify_cli()
+                self.assertEqual((self.units / SELF_UNITS[0]).read_text(), 'old unit\n')
+                self.assertEqual(self.installed.read_text(), 'old updater\n')
+                self.assertIn('not a service unit', out)
+
+    def test_files_reach_the_disk_before_they_replace_the_old_ones(self):
+        self.release(self.OK)
+        self.run_cli('boot')
+        events = []
+        real_fsync, real_replace = os.fsync, os.replace
+        with mock.patch('birdpi_update.os.fsync', side_effect=lambda fd: events.append('fsync') or real_fsync(fd)), \
+                mock.patch('birdpi_update.os.replace',
+                           side_effect=lambda a, b: events.append(('replace', Path(b).name)) or real_replace(a, b)):
+            self.verify_cli()
+        swaps = [i for i, e in enumerate(events) if isinstance(e, tuple) and e[1] in ('birdpi-update', SELF_UNITS[0])]
+        self.assertEqual(len(swaps), 2)
+        self.assertGreaterEqual(events[:swaps[0]].count('fsync'), 2)
+        self.assertIn('fsync', events[swaps[-1]:])
 
 
 class CliTests(RepoFixture):

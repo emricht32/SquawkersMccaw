@@ -661,16 +661,24 @@ def update_self(cfg: Config, sha: str, config_path: str, system: System) -> tupl
             text = _trusted_file(cfg, sha, src)
             if text == dst.read_text():
                 continue
+            if dst.suffix == '.service' and not ('[Service]' in text and 'ExecStart=' in text):
+                raise UpdateError(f'{src} at {sha[:12]} is not a service unit')
             tmp = dst.with_name(dst.name + '.new')
-            tmp.write_text(text)
-            os.chmod(tmp, dst.stat().st_mode & 0o7777)
+            _write_synced(tmp, text, dst.stat().st_mode & 0o7777)
             staged.append((tmp, dst))
             if src == SELF_FILE:
                 r = _run([sys.executable, str(tmp), '--config', str(config_path), 'status'], 60, 'new updater self-test')
-                if r.returncode:
+                # An empty or broken file can exit 0 too: the real updater prints the state as JSON.
+                try:
+                    ok = r.returncode == 0 and isinstance(json.loads(r.stdout), dict)
+                except ValueError:
+                    ok = False
+                if not ok:
                     raise UpdateError(f'new updater failed its self-test: {(r.stderr or r.stdout).strip()[-300:]}')
         for tmp, dst in staged:
             os.replace(tmp, dst)
+        for folder in {dst.parent for _, dst in staged}:
+            _fsync_dir(folder)
         if any(dst.suffix == '.service' for _, dst in staged):
             system.daemon_reload()
     except (UpdateError, OSError) as e:
@@ -678,6 +686,23 @@ def update_self(cfg: Config, sha: str, config_path: str, system: System) -> tupl
             tmp.unlink(missing_ok=True)
         return [], [f'self-update: {e}']
     return [str(dst) for _, dst in staged], []
+
+
+def _write_synced(path: Path, text: str, mode: int) -> None:
+    # Polly can lose power right after this (brownouts): unsynced data came back as 0-byte files.
+    with open(path, 'w') as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path, mode)
+
+
+def _fsync_dir(folder: Path) -> None:
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _print(fields: dict) -> None:
