@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recognition import load_gallery
-from vision_server import Presence, Vision
+from vision_server import Presence, Vision, startup_wait
 
 
 def face(x, size):
@@ -135,6 +135,23 @@ class VisionTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=args):
                 self.vision.enroll(lambda: 'photo', *args)
         self.assertFalse((self.friends / 'sam').exists())
+
+
+class StartupWaitTest(unittest.TestCase):
+    def uptime(self, text):
+        f = tempfile.NamedTemporaryFile('w', delete=False)
+        f.write(text)
+        f.close()
+        self.addCleanup(Path(f.name).unlink)
+        return f.name
+
+    def test_waits_only_until_boot_has_settled(self):
+        self.assertEqual(startup_wait(90, self.uptime('30.5 100.0\n')), 59.5)
+        self.assertEqual(startup_wait(90, self.uptime('600.0 100.0\n')), 0.0)
+
+    def test_unknown_uptime_never_blocks(self):
+        self.assertEqual(startup_wait(90, '/nonexistent/uptime'), 0.0)
+        self.assertEqual(startup_wait(90, self.uptime('garbage')), 0.0)
 
 
 if __name__ == '__main__':

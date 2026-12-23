@@ -115,7 +115,16 @@ class Vision:
         return result
 
 
-def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=3):
+def startup_wait(start_after_s, uptime_path='/proc/uptime'):
+    """Seconds left until `start_after_s` after boot; 0 if already past or uptime is unknown."""
+    try:
+        uptime = float(Path(uptime_path).read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0.0
+    return max(0.0, start_after_s - uptime)
+
+
+def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=2, start_after_s=90):
     from picamera2 import Picamera2
     import cv2
     if fps <= 0 or fps > 10:
@@ -128,6 +137,11 @@ def serve(engine, gallery_path, friends_dir, host='127.0.0.1', port=8090, fps=3)
     stop = threading.Event()
 
     def loop():
+        # Boot is the power peak (speech models, health check); a weak supply can't take face matching too.
+        delay = startup_wait(start_after_s)
+        if delay:
+            log.info('Waiting %.0f s after boot before watching for faces', delay)
+            stop.wait(delay)
         while not stop.is_set():
             started = time.monotonic()
             try:

@@ -271,6 +271,12 @@ class State:
         entry.update({k: v for k, v in details.items() if v not in (None, '', [])})
         self.update(history=[*history, entry])
 
+    def amend_last(self, **details) -> None:
+        history = self.load().get('history', [])
+        if history:
+            history[-1].update(details)
+            self.update(history=history)
+
     @contextlib.contextmanager
     def lock(self):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -425,6 +431,14 @@ class System:
     def daemon_reload(self) -> None:
         self._systemctl('daemon-reload', [])
 
+    def undervoltage(self) -> bool:
+        """True if the Pi's supply sagged since boot (firmware bits 0 and 16); False if unknown."""
+        try:
+            r = _run(['vcgencmd', 'get_throttled'], 10, 'vcgencmd')
+            return bool(int(r.stdout.strip().split('=')[1], 16) & 0x10001)
+        except (UpdateError, IndexError, ValueError):
+            return False
+
 
 @dataclass
 class VerifyResult:
@@ -482,6 +496,7 @@ class VerifyReport:
     problems: list[str] = field(default_factory=list)
     manual: list[str] = field(default_factory=list)
     error: str | None = None
+    undervoltage: bool = False
 
     @property
     def exit_code(self) -> int:
@@ -564,7 +579,17 @@ def _finish_revert(cfg: Config, state: State, system: System, repo: Repo, op: di
 
 
 def announcement(command: str, result, last_boot: str | None) -> str | None:
-    """What Polly says after verify; silent if the app is unhealthy without a fresh update."""
+    """What Polly says after verify, plus a power warning if her supply sagged."""
+    message = _result_line(command, result, last_boot)
+    if command == 'verify' and getattr(result, 'undervoltage', False):
+        return f'{message} {POWER_LINE}' if message else POWER_LINE
+    return message
+
+
+POWER_LINE = 'My power supply is too weak. Some things may not work.'
+
+
+def _result_line(command: str, result, last_boot: str | None) -> str | None:
     if command != 'verify':
         return None
     if result.status == 'rolled-back':
@@ -699,11 +724,16 @@ def main(argv: list[str] | None = None) -> int:
                         state.update(last_boot='error')
                     state.record(args.command, status='error', error=str(e))
                     raise
-                notices = notify(cfg, state, args.command, result)
-                if args.command == 'verify' and result.status == 'healthy':
-                    installed, warnings = update_self(cfg, result.current, args.config, system)
-                    notices += warnings
+                if args.command == 'verify':
+                    result.undervoltage = system.undervoltage()
+                    if result.status == 'healthy':
+                        installed, notices = update_self(cfg, result.current, args.config, system)
+                # Saved before Polly speaks: a brownout mid-announcement must not lose the result.
                 state.record(args.command, **asdict(result), notify_warnings=notices, self_update=installed)
+                warnings = notify(cfg, state, args.command, result)
+                if warnings:
+                    notices += warnings
+                    state.amend_last(notify_warnings=notices)
     except UpdateError as e:
         print(f'error: {e}', file=sys.stderr)
         return EXIT_ERROR

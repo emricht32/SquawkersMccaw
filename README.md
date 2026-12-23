@@ -221,6 +221,13 @@ sudo reboot
 - Services: `birdpi-tts` (Piper, :8081), `birdpi-voice` (mic + triggers), `birdpi-vision` (camera, :8090). Per-device settings go to the git-ignored `config/birdpi_topology.local.json`.
 - Updates arrive by pushing to `deploy/polly` and rebooting Polly; she installs them at boot and says "Update installed." When there was nothing to install and she started fine, she says "No update installed. Polly is now running." (offline: "I couldn't check for updates. Polly is now running."). No SSH needed for code, joke-library or updater changes: the voice service imports the libraries every time it starts, and after a healthy start the updater replaces its own script and systemd units with the ones from the verified commit (downloaded from GitHub, never copied from the checkout). Only dependency, music and setup-script changes still say "Some setup changes need a human." See `BACKLOG.md` (Milestone A) for the updater.
 
+### Power
+Polly needs the official Raspberry Pi 27 W USB-C supply (5.1 V / 5 A) and a short, thick cable. On a weaker supply the Pi browns out and restarts, usually in the first minute (speech models loading, the startup health check, talking) — that was the Dec 22 reboot loop.
+- **She tells you:** after each start, if the supply sagged (`vcgencmd get_throttled`), she adds "My power supply is too weak. Some things may not work." `birdpi-update status` shows `"undervoltage": true`.
+- **Motors and light:** power them from their own supply through the driver board (grounds joined), not from the Pi's 5 V pin. A USB speaker that gets loud is better on a powered hub.
+- **Less peak load:** the camera waits until 90 s after boot before matching faces and runs at 2 fps (`vision_cli.py live --start-after 90 --fps 2`). Optionally cap the CPU in `/boot/firmware/config.txt` with `arm_freq=2000` (from 2400) and reboot.
+- **Check:** `vcgencmd pmic_read_adc EXT5V_V` should stay at about 5 V or more, also while she talks; `vcgencmd get_throttled` should be `0x0`.
+
 ### Mic and speaker
 They are **not auto-detected**. Setup saves fixed ALSA names, and Polly uses exactly those:
 

@@ -46,7 +46,8 @@ def main():
     l = sub.add_parser('live', help='Run the vision service: camera + API on 127.0.0.1:8090')
     l.add_argument('--host', default='127.0.0.1')
     l.add_argument('--port', type=int, default=8090)
-    l.add_argument('--fps', type=float, default=3)
+    l.add_argument('--fps', type=float, default=2)
+    l.add_argument('--start-after', type=float, default=90, help='Seconds after boot before face matching starts')
     args = p.parse_args()
     if args.command == 'add':
         print(json.dumps(add_person(args.url, args.person_id, args.name, args.photos), indent=2))
@@ -73,7 +74,8 @@ def main():
     else:
         from vision_server import serve
         logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(name)s %(levelname)s: %(message)s')
-        serve(engine, args.gallery, args.friends, host=args.host, port=args.port, fps=args.fps)
+        serve(engine, args.gallery, args.friends, host=args.host, port=args.port, fps=args.fps,
+              start_after_s=args.start_after)
         return
     print(json.dumps(result, indent=2))
 

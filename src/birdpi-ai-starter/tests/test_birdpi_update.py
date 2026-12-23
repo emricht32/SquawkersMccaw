@@ -33,8 +33,10 @@ def git(cwd, *args):
 class FakeSystem:
     """Clock-driven fake: `states(name, t)` -> (ActiveState, NRestarts); `http`/`speech`/`heartbeat` take t."""
 
-    def __init__(self, states=None, http=None, stop_error=None, start_error=None, speech=None, heartbeat=None):
+    def __init__(self, states=None, http=None, stop_error=None, start_error=None, speech=None, heartbeat=None,
+                 undervoltage=False):
         self.t = 0.0
+        self.under = undervoltage
         self.states = states or (lambda name, t: ('active', 0))
         self.http = http or (lambda t: True)
         self.speech = speech or (lambda t: True)
@@ -73,6 +75,9 @@ class FakeSystem:
 
     def daemon_reload(self):
         self.calls.append(('daemon-reload',))
+
+    def undervoltage(self):
+        return self.under
 
 
 class RepoFixture(unittest.TestCase):
@@ -689,6 +694,30 @@ class AnnouncementTests(unittest.TestCase):
         self.assertIsNone(announcement('boot', boot_result('applied'), None))
         self.assertIsNone(announcement('boot', boot_result('up-to-date'), None))
 
+    def test_weak_power_is_always_mentioned(self):
+        self.assertEqual(announcement('verify', verify_report('healthy', fresh=False, undervoltage=True), 'up-to-date'),
+                         'No update installed. Polly is now running. My power supply is too weak. Some things may not work.')
+        self.assertEqual(announcement('verify', verify_report('unhealthy', fresh=False, undervoltage=True), None),
+                         'My power supply is too weak. Some things may not work.')
+
+
+class UndervoltageTests(unittest.TestCase):
+    def read(self, stdout=None, error=None):
+        result = subprocess.CompletedProcess([], 0, stdout or '', '')
+        with mock.patch('birdpi_update._run', side_effect=error, return_value=result):
+            return System().undervoltage()
+
+    def test_reads_the_firmware_flags(self):
+        self.assertTrue(self.read('throttled=0x50000\n'))
+        self.assertTrue(self.read('throttled=0x50005\n'))
+        self.assertTrue(self.read('throttled=0x1\n'))
+        self.assertFalse(self.read('throttled=0x0\n'))
+        self.assertFalse(self.read('throttled=0x80000\n'))
+
+    def test_unknown_is_not_reported_as_weak(self):
+        self.assertFalse(self.read(error=UpdateError('vcgencmd: not found')))
+        self.assertFalse(self.read('garbage'))
+
 
 class NotifyCliTests(RepoFixture):
     """boot/verify through main(): Polly's line, never failing the update."""
@@ -744,6 +773,21 @@ class NotifyCliTests(RepoFixture):
         code, out, _ = self.verify_cli()
         self.assertEqual(code, EXIT_OK)
         self.assertIn('notify_warning=announce exited 3', out)
+        self.assertEqual(self.state.load()['history'][-1]['notify_warnings'], ['announce exited 3: '])
+
+    def test_result_is_saved_before_polly_speaks(self):
+        peek = ('import json, sys; h = json.load(open(sys.argv[1]))["history"][-1]; '
+                'open(sys.argv[2], "w").write(h["command"] + " " + h["status"])')
+        self.write_config(announce={'command': [sys.executable, '-c', peek, str(self.state.path), str(self.said)]})
+        self.run_cli('boot')
+        self.verify_cli()
+        self.assertEqual(self.said.read_text(), 'verify healthy')
+
+    def test_weak_power_is_announced_and_recorded(self):
+        self.run_cli('boot')
+        self.verify_cli(FakeSystem(undervoltage=True))
+        self.assertIn('power supply is too weak', self.said.read_text())
+        self.assertTrue(self.state.load()['history'][-1]['undervoltage'])
 
 
 class SelfUpdateTests(RepoFixture):
