@@ -32,7 +32,10 @@
   },
   "vision": {
     "enabled": false,
-    "url": "http://127.0.0.1:8090"
+    "url": "http://127.0.0.1:8090",
+    "greet": true,
+    "greet_cooldown_min": 30,
+    "greet_poll_s": 2.0
   },
   "lms": {
     "host": "birdpi-main.local",

@@ -18,6 +18,8 @@ CHIRP = {
     'audience': 'adults', 'min_age': 18,
 }
 META = {'duration': 1.0, 'singing_ranges': [[0.1, 0.3]], 'voice_model': 'en_GB-semaine-medium', 'speaker_id': 3}
+GREETING = {**CHIRP, 'id': 'polly_hi_1', 'family_id': 'hi1', 'text': 'Look who finally showed up.',
+            'type': 'greeting', 'required_tags': ['adult_mode', 'arrival'], 'trigger': 'person_detected'}
 
 
 class Gate:
@@ -50,7 +52,7 @@ class BridgeRoastTest(unittest.TestCase):
         os.chdir(self.tmp.name)
         lib = os.path.join(self.tmp.name, 'lib.json')
         with open(lib, 'w') as f:
-            json.dump({'chirps': [CHIRP]}, f)
+            json.dump({'chirps': [CHIRP, GREETING]}, f)
         self.db = os.path.join(self.tmp.name, 'c.sqlite')
         chirp_engine.import_file(chirp_engine.connect(self.db), lib)
         patcher = mock.patch.object(chirp_engine, 'render', return_value=(b'RIFF', META, 'k'))
@@ -114,6 +116,27 @@ class BridgeRoastTest(unittest.TestCase):
         self.assertEqual(result['addressed'], 'Jon')
         heard = chirp_engine.connect(self.db).execute('SELECT listener_id FROM listeners').fetchall()
         self.assertEqual([r[0] for r in heard], ['jon'])
+
+    def run_greet(self, gate=None, performer=None, person='jon', session='greet-jon'):
+        return birdpi_bridge.greet(1, self.db, person, 'Jon', session, 'http://x', gate or Gate(),
+                                   performer or Performer())
+
+    def test_greet_by_name_records_the_person(self):
+        result = self.run_greet()
+        self.assertEqual(result['spoken'], 'Jon, look who finally showed up.')
+        self.assertEqual(result['selected']['type'], 'greeting')
+        self.assertTrue(result['recorded'])
+        db = chirp_engine.connect(self.db)
+        self.assertIsNotNone(chirp_engine.last_heard(db, 'jon'))
+
+    def test_regular_gets_an_old_greeting_but_not_twice_a_day(self):
+        self.assertTrue(self.run_greet(session='day1')['played'])
+        self.assertTrue(self.run_greet(session='day2')['played'])
+        self.assertEqual(self.run_greet(session='day2')['reason'], 'no_greeting')
+
+    def test_greet_waits_for_songs_and_does_not_record(self):
+        result = self.run_greet(gate=Gate(allow=False))
+        self.assertEqual((result['played'], result['reason'], self.plays()), (False, 'song_playing', 0))
 
     def test_addressed_keeps_casing_that_matters(self):
         self.assertEqual(birdpi_bridge.addressed(None, 'Nice.'), 'Nice.')

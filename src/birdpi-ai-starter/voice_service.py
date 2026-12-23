@@ -12,8 +12,12 @@ who is there: they become the roast's listeners (no repeat jokes). Who gets name
 with voiceprints enrolled, the person whose voice it was, and only if their face is in
 view; without voiceprints, the closest recognized face. Songs are started on the LMS
 song player, so bird_daemon animates them as usual. Use --console to type transcripts.
+
+With vision and adult mode on, Polly also greets a recognized person by name when they
+come into view, unless she chirped at them in the last vision.greet_cooldown_min minutes.
 """
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -26,6 +30,7 @@ import urllib.request
 from pathlib import Path
 
 import birdpi_bridge
+import chirp_engine
 from birdpi_roles import RoutingError, route
 from lms_gate import GateUnavailable, make_client
 from polly_performer import body_pins, default_body_factory
@@ -51,6 +56,8 @@ REPEAT_SNARK = [
     "Pay attention this time. {text}",
     "Polly said: {text} And Polly doesn't usually say things twice.",
 ]
+# A greeting that waits out a whole song is no longer a greeting.
+GREET_MAX_WAIT_S = 10.0
 
 
 def snark(text, rng):
@@ -61,6 +68,9 @@ def snark(text, rng):
 
 def _spawn(fn):
     threading.Thread(target=fn, daemon=True).start()
+
+
+_vision_down = set()
 
 
 def vision_people(url, timeout=1.0):
@@ -74,14 +84,21 @@ def vision_people(url, timeout=1.0):
             data = json.load(resp)
         people = {p['person_id']: p.get('display_name') for p in data.get('people') or [] if p.get('person_id')}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
-        log.warning('Vision unavailable at %s: %s', url, exc)
+        # Logged once per outage: the greeter polls every few seconds.
+        if url not in _vision_down:
+            log.warning('Vision unavailable at %s: %s', url, exc)
+            _vision_down.add(url)
         return {}, None
+    if url in _vision_down:
+        log.info('Vision back at %s', url)
+        _vision_down.discard(url)
     return people, data.get('closest')
 
 
 class VoiceService:
     def __init__(self, cfg, catalog, roast_fn=None, song_fn=None, spawn=_spawn, clock=time.monotonic,
-                 vision_fn=None, voiceprints=None, light=None, say_fn=None, rng=None):
+                 vision_fn=None, voiceprints=None, light=None, say_fn=None, rng=None, greet_fn=None,
+                 heard_ago_fn=None):
         self.cfg = cfg
         self.count = cfg['bird_count']
         self.voice = cfg.get('voice', {})
@@ -89,6 +106,8 @@ class VoiceService:
         self.roast_fn = roast_fn or self._default_roast
         self.song_fn = song_fn or self._default_song
         self.say_fn = say_fn or self._default_say
+        self.greet_fn = greet_fn or self._default_greet
+        self.heard_ago_fn = heard_ago_fn or self._heard_ago
         vision = cfg.get('vision', {})
         if vision_fn is None:
             url = vision.get('url', 'http://127.0.0.1:8090')
@@ -105,6 +124,9 @@ class VoiceService:
         self.repeat_window_s = float(self.voice.get('repeat_window_s', 30.0))
         self.repeat_snark_chance = float(self.voice.get('repeat_snark_chance', 0.3))
         self.rng = rng or random.Random()
+        self.greet_cooldown_s = float(vision.get('greet_cooldown_min', 30)) * 60
+        self._in_view = set()
+        self._arrivals = []  # recognized people who came into view and haven't been greeted yet
         self.last_said = None  # (text, when): what "what was that?" repeats
         self._last = {}
         self._roast_busy = threading.Lock()
@@ -213,6 +235,43 @@ class VoiceService:
         self.catalog.last = song
         return {'song': self.catalog.title(song), 'random': intent.song is None, **result}
 
+    def greet_arrivals(self):
+        """One camera poll: greet someone who just came into view, unless Polly chirped at them recently."""
+        if self.voice.get('adult_mode') is not True:
+            return None
+        people, _ = self.vision_fn()
+        self._arrivals = ([p for p in self._arrivals if p in people]
+                          + [p for p in people if p not in self._in_view and p not in self._arrivals])
+        self._in_view = set(people)
+        if not self._arrivals:
+            return None
+        person = self._arrivals[0]
+        ago = self.heard_ago_fn(person)
+        if ago is not None and ago < self.greet_cooldown_s:
+            self._arrivals.pop(0)
+            return {'ignored': 'chirped_recently', 'person': person}
+        name = people[person] or person
+
+        def work():
+            result = self.greet_fn(person, name)
+            log.info('Greeting %s: played=%s reason=%s', person, result.get('played'), result.get('reason'))
+            return result
+        if not self._perform('greet', work):
+            return {'ignored': 'polly_busy', 'person': person}
+        self._arrivals.pop(0)
+        return {'greet': person}
+
+    def _heard_ago(self, person_id):
+        with contextlib.closing(chirp_engine.connect(self.voice.get('db', 'data/chirps.sqlite'))) as db:
+            last = chirp_engine.last_heard(db, person_id)
+        return None if last is None else time.time() - last
+
+    def _default_greet(self, person_id, name):
+        session = f"greet-{time.strftime('%Y%m%d')}-{person_id}"
+        return birdpi_bridge.play_greet(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), person_id, name, session,
+                                        self.voice.get('tts_url', 'http://127.0.0.1:8081'), GREET_MAX_WAIT_S,
+                                        self.light)
+
     def _default_roast(self, tags, listeners, address):
         session = 'voice-' + time.strftime('%Y%m%d')
         return birdpi_bridge.play_roast(self.cfg, self.voice.get('db', 'data/chirps.sqlite'), tags, listeners, session,
@@ -273,9 +332,25 @@ def main():
             stt['speaker_model'] = str(REPO_DIR / voice['speaker_model'])
         Listener(stt, events).start()
 
-    log.info('Voice service ready: %d birds, adult_mode=%s, vision=%s, voice_id=%s, %d songs',
+    vision = cfg.get('vision', {})
+    greeting = vision.get('enabled') is True and vision.get('greet', True) is not False
+    if greeting:
+        poll_s = float(vision.get('greet_poll_s', 2.0))
+
+        def watch_arrivals():
+            while True:
+                try:
+                    result = service.greet_arrivals()
+                    if result:
+                        log.info('Arrival -> %s', json.dumps(result))
+                except Exception:
+                    log.exception('Arrival check failed')
+                time.sleep(poll_s)
+        threading.Thread(target=watch_arrivals, daemon=True).start()
+
+    log.info('Voice service ready: %d birds, adult_mode=%s, vision=%s, greet=%s, voice_id=%s, %d songs',
              cfg['bird_count'], cfg.get('voice', {}).get('adult_mode') is True,
-             cfg.get('vision', {}).get('enabled') is True,
+             vision.get('enabled') is True, greeting,
              sorted(service.voiceprints.load()) if service.voiceprints else 'off', len(service.catalog.songs))
     while True:
         kind, text, *extra = events.get()

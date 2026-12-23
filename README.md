@@ -219,7 +219,7 @@ sudo reboot
 - `--birds 1`: solo Polly, speaking straight through ALSA (no music server). `--birds 5` adds LMS and Polly's Squeezelite player (`--lms-deb` required).
 - `--vision`: AI camera face recognition and voice recognition (see below).
 - Services: `birdpi-tts` (Piper, :8081), `birdpi-voice` (mic + triggers), `birdpi-vision` (camera, :8090). Per-device settings go to the git-ignored `config/birdpi_topology.local.json`.
-- Updates arrive by pushing to `deploy/polly` and rebooting Polly; she installs them at boot and says "Update installed." See `BACKLOG.md` (Milestone A) for the updater.
+- Updates arrive by pushing to `deploy/polly` and rebooting Polly; she installs them at boot and says "Update installed." When there was nothing to install and she started fine, she says "No update installed. Polly is now running." (offline: "I couldn't check for updates. Polly is now running."). See `BACKLOG.md` (Milestone A) for the updater.
 
 ### Mic and speaker
 They are **not auto-detected**. Setup saves fixed ALSA names, and Polly uses exactly those:
@@ -277,6 +277,9 @@ The camera sees who is there; the voice tells who asked.
 | Nobody has enrolled a voice yet | the closest recognized face |
 
 Short commands like "roast me" give weaker voiceprints than longer ones like "Hey Polly, give me your worst".
+
+### Polly greets people who walk in
+With `--vision` and adult mode, when a recognized person comes into view Polly greets them by name ("Jon, look who finally showed up."), unless she chirped at them (greeting or roast) in the last 30 minutes. One greeting at a time; if a song is playing she waits at most 10 s, then skips it. Lines are in `libraries/polly_greetings.json`. Settings in `vision`: `greet` (`false` turns it off), `greet_cooldown_min` (30), `greet_poll_s` (2). On a Pi set up before this existed, import the lines once: `.venv/bin/python chirp_engine.py import libraries/polly_greetings.json`, then `sudo systemctl restart birdpi-voice`.
 
 ### Adding faces
 Everything stays on the Pi; photos, voiceprints and the gallery are git-ignored. Each person has a folder `friends/<id>/` (letters, numbers, `_`, `-`).

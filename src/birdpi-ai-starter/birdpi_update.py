@@ -41,7 +41,8 @@ HISTORY_LIMIT = 20
 _STARTER = 'src/birdpi-ai-starter'
 # Changes here need a human (re-run pi5_setup.sh / install_updater.sh); reported, never run.
 DEFAULT_MANUAL_PATHS = [
-    f'{_STARTER}/requirements-pi5.txt', f'{_STARTER}/libraries/birdpi_comedy_library.json', 'music/',
+    f'{_STARTER}/requirements-pi5.txt', f'{_STARTER}/libraries/birdpi_comedy_library.json',
+    f'{_STARTER}/libraries/polly_greetings.json', 'music/',
     f'{_STARTER}/pi5_setup.sh', f'{_STARTER}/install.sh', f'{_STARTER}/install_polly_voice.sh',
     f'{_STARTER}/setup_llm.sh', f'{_STARTER}/vision/install_vision.sh', f'{_STARTER}/voice/install_voice.sh',
     f'{_STARTER}/birdpi_update.py', f'{_STARTER}/install_updater.sh', f'{_STARTER}/systemd/',
@@ -553,7 +554,7 @@ def _finish_revert(cfg: Config, state: State, system: System, repo: Repo, op: di
 
 
 def announcement(command: str, result, last_boot: str | None) -> str | None:
-    """What Polly says after verify; silent when nothing changed."""
+    """What Polly says after verify; silent if the app is unhealthy without a fresh update."""
     if command != 'verify':
         return None
     if result.status == 'rolled-back':
@@ -568,7 +569,9 @@ def announcement(command: str, result, last_boot: str | None) -> str | None:
         return 'Update skipped because of local changes on me.'
     if last_boot == 'unverified':
         return 'An update is waiting. Reboot me again to install it.'
-    return None
+    if last_boot == 'error':
+        return "I couldn't check for updates. Polly is now running."
+    return 'No update installed. Polly is now running.'
 
 
 def notify(cfg: Config, state: State, command: str, result) -> list[str]:

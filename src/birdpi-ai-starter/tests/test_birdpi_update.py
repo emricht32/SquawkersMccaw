@@ -666,12 +666,18 @@ class AnnouncementTests(unittest.TestCase):
         self.assertIn('local changes', announcement('verify', verify_report('healthy', fresh=False), 'blocked'))
         self.assertIn('Reboot me again', announcement('verify', verify_report('healthy', fresh=False), 'unverified'))
 
-    def test_silent_when_nothing_happened(self):
-        for last_boot in (None, 'up-to-date', 'skipped-bad', 'error', 'resumed-revert'):
-            self.assertIsNone(announcement('verify', verify_report('healthy', fresh=False), last_boot))
-        self.assertIsNone(announcement('verify', verify_report('unhealthy', fresh=False), None))
+    def test_healthy_start_without_an_update_is_announced(self):
+        for last_boot in (None, 'up-to-date', 'skipped-bad', 'resumed-revert'):
+            self.assertEqual(announcement('verify', verify_report('healthy', fresh=False), last_boot),
+                             'No update installed. Polly is now running.', last_boot)
+        self.assertEqual(announcement('verify', verify_report('healthy', fresh=False), 'error'),
+                         "I couldn't check for updates. Polly is now running.")
+
+    def test_silent_when_the_app_did_not_start(self):
+        self.assertIsNone(announcement('verify', verify_report('unhealthy', fresh=False), 'up-to-date'))
         self.assertIsNone(announcement('verify', verify_report('interrupted', fresh=False), None))
         self.assertIsNone(announcement('boot', boot_result('applied'), None))
+        self.assertIsNone(announcement('boot', boot_result('up-to-date'), None))
 
 
 class NotifyCliTests(RepoFixture):
@@ -695,9 +701,14 @@ class NotifyCliTests(RepoFixture):
         self.assertIn('status=healthy', out)
         self.assertEqual(self.said.read_text(), 'Update installed.\n')
 
-    def test_quiet_boot_says_nothing(self):
+    def test_quiet_boot_says_polly_is_running(self):
         self.run_cli('boot')
         self.verify_cli()
+        self.assertEqual(self.said.read_text(), 'No update installed. Polly is now running.\n')
+
+    def test_unhealthy_start_without_an_update_says_nothing(self):
+        self.run_cli('boot')
+        self.verify_cli(FakeSystem(states=lambda n, t: ('failed', 0)))
         self.assertFalse(self.said.exists())
 
     def test_blocked_is_announced(self):

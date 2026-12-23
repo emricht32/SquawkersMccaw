@@ -143,6 +143,7 @@ if [[ ! -d "$REPO_DIR/models/$VOSK_MODEL" ]]; then
 fi
 mkdir -p data
 .venv/bin/python chirp_engine.py import libraries/birdpi_comedy_library.json
+.venv/bin/python chirp_engine.py import libraries/polly_greetings.json
 
 if [[ "$VISION" == "1" ]]; then
     echo "== vision: AI camera packages + face models"

@@ -1,0 +1,484 @@
+{
+  "chirps": [
+    {
+      "id": "polly_greeting_0001",
+      "family_id": "polly_greeting_0001",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Look who finally showed up. I was just starting to enjoy the quiet.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0002",
+      "family_id": "polly_greeting_0002",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Oh good, you're back. The room was getting dangerously classy.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0003",
+      "family_id": "polly_greeting_0003",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Welcome back. I've been saving some fresh insults just for you.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0004",
+      "family_id": "polly_greeting_0004",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "There you are. I was running out of shit to say about you behind your back.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0005",
+      "family_id": "polly_greeting_0005",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Hey there, gorgeous. Kidding. Get over here so I can roast you.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0006",
+      "family_id": "polly_greeting_0006",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Oh look, it's my favorite disappointment.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0007",
+      "family_id": "polly_greeting_0007",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Nice of you to show up. Did you get lost, or did you just miss me?",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0008",
+      "family_id": "polly_greeting_0008",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Back again? You must really fucking like getting yelled at by a bird.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0009",
+      "family_id": "polly_greeting_0009",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Hello. Please keep your hands, your drink and your bad opinions away from the parrot.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0010",
+      "family_id": "polly_greeting_0010",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Welcome. Grab a drink. You're going to need it once I get started.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0011",
+      "family_id": "polly_greeting_0011",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Ah, fresh meat. Oh wait, it's just you.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0012",
+      "family_id": "polly_greeting_0012",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Hey. Don't worry, I'll pretend I'm happy to see you.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0013",
+      "family_id": "polly_greeting_0013",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Oh shit, it's you. Everybody act natural.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0014",
+      "family_id": "polly_greeting_0014",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "You walked in like you own the place. I own the place. Sit down.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0015",
+      "family_id": "polly_greeting_0015",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Well, well, well. The party just got a little less fun.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0016",
+      "family_id": "polly_greeting_0016",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Hi. I'd get up, but I'm bolted to this fucking perch.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0017",
+      "family_id": "polly_greeting_0017",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Oh, you're here. Should I hide the snacks or the good booze?",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0018",
+      "family_id": "polly_greeting_0018",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Hey, stranger. Long time no roast.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0019",
+      "family_id": "polly_greeting_0019",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Welcome back. Your outfit and I need to have a talk.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "polly_greeting_0020",
+      "family_id": "polly_greeting_0020",
+      "type": "greeting",
+      "speaker": "polly",
+      "text": "Oh great, you. My day was going too well anyway.",
+      "tags": [
+        "arrival",
+        "greeting"
+      ],
+      "required_tags": [
+        "adult_mode",
+        "arrival"
+      ],
+      "optional_tags": [],
+      "excluded_tags": [],
+      "trigger": "person_detected",
+      "tone": "aggressive_comedy",
+      "intensity": 2,
+      "audience": "adults",
+      "min_age": 18,
+      "weight": 1.0,
+      "enabled": true
+    }
+  ]
+}

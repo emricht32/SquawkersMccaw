@@ -129,6 +129,24 @@ def roast(count, db_path, tags, listeners, session, tts_url, play=False, gate=No
     validate_comedy(ch,count)
     if not play:
         return {'selected':ch,'route':vars(target),'audio_cues':None,'recorded':False,'played':False}
+    return _perform_chirp(db,ch,target,session,listeners,tts_url,gate,performer,max_wait_s,address)
+
+
+def greet(count, db_path, person_id, name, session, tts_url, gate, performer, max_wait_s=0.0):
+    """Polly greets someone the camera just saw, by name. The caller decides whether it's been long enough."""
+    target=route(count,'polly','comedy')
+    db=chirp_engine.connect(db_path)
+    tags={'adult_mode','arrival'}
+    # Regulars run out of new greetings; one they haven't heard today beats silence.
+    ch=(chirp_engine.select(db,'polly',tags,[person_id],session,types={'greeting'})
+        or chirp_engine.select(db,'polly',tags,[],session,cooldown_hours=0,types={'greeting'}))
+    if ch is None:
+        return {'selected':None,'route':vars(target),'recorded':False,'played':False,'reason':'no_greeting'}
+    validate_comedy(ch,count)
+    return _perform_chirp(db,ch,target,session,[person_id],tts_url,gate,performer,max_wait_s,name)
+
+
+def _perform_chirp(db, ch, target, session, listeners, tts_url, gate, performer, max_wait_s, address):
     # Synthesize before taking the gate so a slow Piper call never holds the shared bird.
     spoken=addressed(address,ch['text'])
     wav,meta,key=chirp_engine.render(db,'polly',spoken,tts_url,ch['id'])
@@ -157,6 +175,13 @@ def play_roast(cfg, db_path, tags, listeners, session, tts_url, address=None, li
     performer=build_performer(cfg,sink,light)
     return roast(count,db_path,tags,listeners,session,tts_url,True,gate,performer,
                  float(cfg.get('queue',{}).get('polly_max_wait_s',300)),address)
+
+
+def play_greet(cfg, db_path, person_id, name, session, tts_url, max_wait_s, light=None):
+    count=cfg['bird_count']
+    sink,polly_id=build_sink(cfg)
+    gate=build_gate(count,cfg.get('lms'),exclude_ids=[polly_id] if polly_id else [])
+    return greet(count,db_path,person_id,name,session,tts_url,gate,build_performer(cfg,sink,light),max_wait_s)
 
 
 def say(text, db_path, tts_url, performer, others_playing=lambda: [], max_wait_s=0.0,

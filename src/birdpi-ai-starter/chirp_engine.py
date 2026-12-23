@@ -70,13 +70,14 @@ def import_file(db,path):
                        (ch['id'],ch['family_id'],ch['speaker'],json.dumps(ch,ensure_ascii=False),int(ch.get('enabled',True))))
     return len(validated)
 
-def select(db, speaker, tags, listeners, session, cooldown_hours=1, seed=None):
+def select(db, speaker, tags, listeners, session, cooldown_hours=1, seed=None, types=None):
     if speaker not in BIRDS:raise ValueError('select a named bird')
     tags=set(tags); listeners=set(listeners)
     now=time.time(); rng=random.Random(seed)
     candidates=[]
     for row in db.execute('SELECT body FROM chirps WHERE enabled=1 AND (speaker=? OR speaker=?)', (speaker,'any' if speaker!='polly' else '__never__')):
         ch=json.loads(row['body'])
+        if types and ch['type'] not in types:continue
         required=set(ch['required_tags']);excluded=set(ch['excluded_tags'])
         if not required<=tags or excluded&tags:continue
         if ch['audience']=='adults' and 'adult_mode' not in tags:continue
@@ -97,6 +98,10 @@ def record(db,ch,session,listeners):
     with db:
         cur=db.execute('INSERT INTO plays(chirp_id,family_id,played_at,session_id) VALUES(?,?,?,?)',(ch['id'],ch['family_id'],time.time(),session))
         db.executemany('INSERT INTO listeners(play_id,listener_id) VALUES(?,?)',[(cur.lastrowid,p) for p in set(listeners)])
+
+def last_heard(db,listener_id):
+    """Epoch time of the latest recorded chirp this listener was there for, or None."""
+    return db.execute('SELECT MAX(p.played_at) FROM plays p JOIN listeners l ON l.play_id=p.id WHERE l.listener_id=?',(listener_id,)).fetchone()[0]
 
 def render(db,speaker,text,url,chirp_id=''):
     """Return (wav_bytes, piper_meta, cache_key) for one utterance, using the audio cache."""

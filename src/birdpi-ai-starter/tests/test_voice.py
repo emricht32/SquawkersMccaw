@@ -330,6 +330,72 @@ class VoiceServiceTest(unittest.TestCase):
         self.assertEqual(events, [('hold', 'heard')])
 
 
+class GreetingTest(unittest.TestCase):
+    """Polly greets recognized people by name as they come into view."""
+
+    def make(self, adult=True, heard_ago=None):
+        self.view = {}
+        self.greeted = []
+        self.heard_ago = dict(heard_ago or {})
+        cfg = {'bird_count': 1, 'voice': {'adult_mode': adult}, 'vision': {'greet_cooldown_min': 30}}
+        return VoiceService(cfg, catalog(), spawn=lambda fn: fn(), clock=FakeClock(),
+                            vision_fn=lambda: (dict(self.view), None),
+                            greet_fn=lambda pid, name: self.greeted.append(name) or {'played': True,
+                                                                                    'spoken': f'{name}, hi.'},
+                            heard_ago_fn=self.heard_ago.get)
+
+    def test_greets_by_name_once_per_arrival(self):
+        svc = self.make()
+        self.view = {'jon': 'Jon'}
+        self.assertEqual(svc.greet_arrivals(), {'greet': 'jon'})
+        self.assertIsNone(svc.greet_arrivals())
+        self.assertEqual(self.greeted, ['Jon'])
+        self.assertEqual(svc.last_said[0], 'Jon, hi.')
+
+    def test_leaving_and_coming_back_is_a_new_arrival(self):
+        svc = self.make()
+        self.view = {'jon': 'Jon'}
+        svc.greet_arrivals()
+        self.view = {}
+        svc.greet_arrivals()
+        self.view = {'jon': 'Jon'}
+        svc.greet_arrivals()
+        self.assertEqual(self.greeted, ['Jon', 'Jon'])
+
+    def test_not_greeted_if_chirped_at_recently(self):
+        svc = self.make(heard_ago={'jon': 29 * 60, 'sam': 31 * 60})
+        self.view = {'jon': 'Jon', 'sam': 'Sam'}
+        self.assertEqual(svc.greet_arrivals(), {'ignored': 'chirped_recently', 'person': 'jon'})
+        self.assertEqual(svc.greet_arrivals(), {'greet': 'sam'})
+        self.assertEqual(self.greeted, ['Sam'])
+
+    def test_one_greeting_at_a_time_and_busy_arrivals_wait(self):
+        svc = self.make()
+        pending = []
+        svc.spawn = pending.append
+        self.view = {'jon': 'Jon', 'sam': 'Sam'}
+        self.assertEqual(svc.greet_arrivals(), {'greet': 'jon'})
+        self.assertEqual(svc.greet_arrivals(), {'ignored': 'polly_busy', 'person': 'sam'})
+        pending.pop()()
+        self.assertEqual(svc.greet_arrivals(), {'greet': 'sam'})
+
+    def test_someone_who_left_before_their_turn_is_skipped(self):
+        svc = self.make()
+        svc.spawn = lambda fn: None
+        self.view = {'jon': 'Jon', 'sam': 'Sam'}
+        svc.greet_arrivals()
+        self.view = {'jon': 'Jon'}
+        self.assertEqual(svc._arrivals, ['sam'])
+        svc.greet_arrivals()
+        self.assertEqual(svc._arrivals, [])
+
+    def test_no_greetings_without_adult_mode(self):
+        svc = self.make(adult=False)
+        self.view = {'jon': 'Jon'}
+        self.assertIsNone(svc.greet_arrivals())
+        self.assertEqual(self.greeted, [])
+
+
 VOICE = {'spk': [1.0, 0.0], 'spk_frames': 150}
 
 
