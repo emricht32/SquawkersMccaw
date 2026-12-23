@@ -684,7 +684,7 @@ class AnnouncementTests(unittest.TestCase):
     def test_healthy_start_without_an_update_is_announced(self):
         for last_boot in (None, 'up-to-date', 'skipped-bad', 'resumed-revert'):
             self.assertEqual(announcement('verify', verify_report('healthy', fresh=False), last_boot),
-                             'No update installed. Polly is now running.', last_boot)
+                             'Already up to date. Polly is now running.', last_boot)
         self.assertEqual(announcement('verify', verify_report('healthy', fresh=False), 'error'),
                          "I couldn't check for updates. Polly is now running.")
 
@@ -696,7 +696,7 @@ class AnnouncementTests(unittest.TestCase):
 
     def test_weak_power_is_always_mentioned(self):
         self.assertEqual(announcement('verify', verify_report('healthy', fresh=False, undervoltage=True), 'up-to-date'),
-                         'No update installed. Polly is now running. My power supply is too weak. Some things may not work.')
+                         'Already up to date. Polly is now running. My power supply is too weak. Some things may not work.')
         self.assertEqual(announcement('verify', verify_report('unhealthy', fresh=False, undervoltage=True), None),
                          'My power supply is too weak. Some things may not work.')
 
@@ -740,10 +740,18 @@ class NotifyCliTests(RepoFixture):
         self.assertIn('status=healthy', out)
         self.assertEqual(self.said.read_text(), 'Update installed.\n')
 
+    def test_second_reboot_does_not_claim_a_new_update(self):
+        self.push_v2()
+        self.run_cli('boot')
+        self.verify_cli()
+        self.run_cli('boot')
+        self.verify_cli()
+        self.assertEqual(self.said.read_text(), 'Update installed.\nAlready up to date. Polly is now running.\n')
+
     def test_quiet_boot_says_polly_is_running(self):
         self.run_cli('boot')
         self.verify_cli()
-        self.assertEqual(self.said.read_text(), 'No update installed. Polly is now running.\n')
+        self.assertEqual(self.said.read_text(), 'Already up to date. Polly is now running.\n')
 
     def test_unhealthy_start_without_an_update_says_nothing(self):
         self.run_cli('boot')

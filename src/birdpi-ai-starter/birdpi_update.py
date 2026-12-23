@@ -606,7 +606,7 @@ def _result_line(command: str, result, last_boot: str | None) -> str | None:
         return 'An update is waiting. Reboot me again to install it.'
     if last_boot == 'error':
         return "I couldn't check for updates. Polly is now running."
-    return 'No update installed. Polly is now running.'
+    return 'Already up to date. Polly is now running.'
 
 
 def notify(cfg: Config, state: State, command: str, result) -> list[str]:
